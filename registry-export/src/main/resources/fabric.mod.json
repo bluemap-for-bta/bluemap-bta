@@ -4,6 +4,7 @@
 	"version": "${version}",
 	"name": "BTA BlueMap: Registry Export",
 	"description": "Writes BTA's block, biome and dimension registries to config/btabluemap/bta-registry.json when the server starts.",
+	"license": "MIT",
 	"environment": "server",
 	"mixins": [
 		"btabluemap-registry-export.mixins.json"

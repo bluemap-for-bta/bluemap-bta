@@ -5,6 +5,7 @@
 	"name": "BTA BlueMap (working title)",
 	"description": "BlueMap for Better than Adventure. Work in progress.",
 	"authors": [],
+	"license": "MIT",
 	"environment": "*",
 	"depends": {
 		"fabricloader": ">=${fabricloader}",

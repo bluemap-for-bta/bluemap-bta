@@ -63,6 +63,11 @@ allprojects {
 		filesMatching(listOf("fabric.mod.json", "*.mixins.json")) { expand(resourceMap) }
 	}
 
+	// Ship the licence in every jar (root bundle and each nested module).
+	tasks.withType<Jar>().configureEach {
+		from(rootProject.file("LICENSE")) { rename { "LICENSE_btabluemap" } }
+	}
+
 	// Removes outdated dependencies pulled in by BTA's manifest.json (same as the template).
 	configurations.configureEach {
 		exclude(group = "org.lwjgl.lwjgl")
