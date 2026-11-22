@@ -1,0 +1,14 @@
+{
+	"schemaVersion": 1,
+	"id": "btabluemap",
+	"version": "${version}",
+	"name": "BTA BlueMap (working title)",
+	"description": "BlueMap for Better than Adventure. Work in progress.",
+	"authors": [],
+	"environment": "*",
+	"depends": {
+		"fabricloader": ">=${fabricloader}",
+		"halplibe": ">=${halplibe}",
+		"java": ">=${java}"
+	}
+}
