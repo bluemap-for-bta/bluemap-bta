@@ -1,0 +1,19 @@
+{
+	"schemaVersion": 1,
+	"id": "bluemap-bta-client",
+	"version": "${version}",
+	"name": "BlueMap for BTA: Client",
+	"description": "Client side of BlueMap for BTA. Currently a Phase 4 spike: records how BTA's renderers draw every block and writes the result to bluemap-bta/spike.zip.",
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"bluemapbta.client.BlueMapClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=${fabricloader}",
+		"java": ">=${java}",
+		"halplibe": ">=${halplibe}"
+	}
+}
