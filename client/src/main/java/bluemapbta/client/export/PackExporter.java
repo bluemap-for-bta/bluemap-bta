@@ -57,7 +57,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 1;
+	private static final int FORMAT = 2;
 	public static final String PACK_FILE = "bta-extracted.zip";
 	private static final String INFO_FILE = "bluemap-bta-extract.json";
 	private static final String NAMESPACE = "bluemap-bta";
@@ -540,7 +540,8 @@ public final class PackExporter {
 	}
 
 	private static String overlayPath(IconCoordinate icon) {
-		return NAMESPACE + ":tint_overlay/" + icon.namespaceId.namespace() + "/" + icon.namespaceId.value();
+		// under block/: BlueMap's block atlas only loads textures from there
+		return NAMESPACE + ":block/tint_overlay/" + icon.namespaceId.namespace() + "/" + icon.namespaceId.value();
 	}
 
 	private void writeTextures(ZipOutputStream out) throws IOException {
@@ -560,7 +561,7 @@ public final class PackExporter {
 							overlay.setRGB(x, y, image.getRGB(x, y));
 					}
 				}
-				putImage(out, "assets/" + NAMESPACE + "/textures/tint_overlay/" + id.namespace() + "/" + id.value() + ".png", overlay);
+				putImage(out, "assets/" + NAMESPACE + "/textures/block/tint_overlay/" + id.namespace() + "/" + id.value() + ".png", overlay);
 			}
 		}
 	}
