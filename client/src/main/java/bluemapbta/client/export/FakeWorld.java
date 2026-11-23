@@ -22,6 +22,7 @@ import net.minecraft.core.world.weather.WeatherManager;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * A tiny world for rendering single blocks: everything not set explicitly is air ({@link Blocks#AIR}; renderers
@@ -57,7 +58,11 @@ public final class FakeWorld implements WorldSource {
 		blocks.put(key(x, y, z), new Entry(block, meta));
 	}
 
+	/** Called with every position whose block is read (null: no listener). */
+	public Consumer<TilePosc> readListener;
+
 	private Entry get(TilePosc pos) {
+		if (readListener != null) readListener.accept(pos);
 		return blocks.get(key(pos.x(), pos.y(), pos.z()));
 	}
 
@@ -69,7 +74,7 @@ public final class FakeWorld implements WorldSource {
 		return e == null ? Blocks.AIR : e.block;
 	}
 
-	@Override public TileEntity getTileEntity(TilePosc pos) { return null; }
+	@Override public TileEntity getTileEntity(TilePosc pos) { get(pos); return null; }
 	@Override public float getBrightness(TilePosc pos, int i) { return 1f; }
 	@Override public byte getLightIndex(TilePosc pos, int i) { return 15; }
 	@Override public float getLightBrightness(TilePosc pos) { return 1f; }

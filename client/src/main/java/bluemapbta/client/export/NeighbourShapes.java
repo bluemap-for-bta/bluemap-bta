@@ -1,0 +1,399 @@
+package bluemapbta.client.export;
+
+import bluemapbta.client.BlueMapClient;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import net.minecraft.client.render.block.model.BlockModel;
+import net.minecraft.core.block.Block;
+import net.minecraft.core.block.Blocks;
+import net.minecraft.core.world.pos.TilePos;
+
+import java.util.*;
+
+/**
+ * Blocks whose look depends on their neighbours (fences, redstone wire, snowy grass, connected glass, ...). BTA keeps
+ * no connection state in the world: its models ask the world about the neighbours while drawing. So, generically:
+ * <ol>
+ * <li>Find the neighbour positions a block's model reads. Reads made to light the block or to hide faces against
+ * a neighbour don't count: BlueMap does both itself.</li>
+ * <li>At each of those positions, try every block state and sort them into groups by the picture they produce
+ * (faces on the block's side towards that neighbour are ignored: whether they're hidden is BlueMap's culling).
+ * The group of an empty position is group 0. Positions where everything looks the same are dropped.</li>
+ * <li>Render every combination of groups and write it as the variant {@code n=<meta class>.<group>.<group>...};
+ * the table in {@code btaNeighbours.json} lets the map renderer find the groups of the real neighbours.</li>
+ * </ol>
+ * Runs after all blocks are exported (the candidates' looks must be known), in small steps on the main thread.
+ */
+final class NeighbourShapes {
+
+	/** Lighting, ambient occlusion and face hiding: BTA reads the neighbours for these, BlueMap does them itself. */
+	private static final Set<String> IGNORED_METHODS = Set.of(
+			"shouldSideBeRendered", "cullSide", "getBlockBrightness", "getBrightness", "getLightIndex",
+			"getAmbientOcclusionStrength", "getLightBrightness");
+	private static final int[] AT = PackExporter.POSITIONS[0];
+	private static final int UNRENDERED_METAS = 16;
+
+	private record Candidate(Block<?> block, int meta) {}
+
+	private final PackExporter exporter;
+	/** Per block: model class (alone, by model index) per meta; null if BTA draws it elsewhere (fluids, tile entities). */
+	private final Map<Block<?>, int[]> metaClasses = new HashMap<>();
+	private final List<Dependent> dependents = new ArrayList<>();
+	private final JsonObject table = new JsonObject();
+	private List<Candidate> candidates;
+	/** Per block (except air): the candidate index each meta value is represented by (see {@link #buildCandidates}). */
+	private final Map<Block<?>, int[]> candidateByMeta = new LinkedHashMap<>();
+	private int current;
+	private long startNanos;
+	private int variantCount;
+
+	NeighbourShapes(PackExporter exporter) {
+		this.exporter = exporter;
+	}
+
+	void recordMetaClasses(Block<?> block, int[] modelIndexByMeta) {
+		metaClasses.put(block, modelIndexByMeta == null ? null : modelIndexByMeta.clone());
+	}
+
+	/** The neighbour table for {@code btaNeighbours.json}. */
+	JsonObject table() {
+		return table;
+	}
+
+	/**
+	 * Checks whether the block's look depends on its neighbours; if so, it is kept for the second pass (which writes
+	 * its blockstate) and true is returned.
+	 */
+	boolean addIfDependent(Block<?> block, BlockModel<?> model, PackExporter.BlockExport export) {
+		int[] reps = representativeMetas(export.modelIndexByMeta);
+		Set<List<Integer>> positions = new TreeSet<>(Comparator.comparing(Object::toString));
+		FakeWorld world = exporter.world;
+		world.readListener = pos -> {
+			int dx = pos.x() - AT[0], dy = pos.y() - AT[1], dz = pos.z() - AT[2];
+			if (dx == 0 && dy == 0 && dz == 0) return;
+			boolean ignored = StackWalker.getInstance().walk(frames -> frames.anyMatch(f ->
+					f.getClassName().endsWith("LightingCache") || IGNORED_METHODS.contains(f.getMethodName())));
+			if (!ignored) positions.add(List.of(dx, dy, dz));
+		};
+		try {
+			for (int meta : reps) {
+				world.clear();
+				world.set(AT[0], AT[1], AT[2], block, meta);
+				exporter.tess.reset();
+				try {
+					model.render(exporter.tess, world, new TilePos(AT[0], AT[1], AT[2]));
+				} catch (Throwable ignored) {}
+			}
+		} finally {
+			world.readListener = null;
+		}
+		if (positions.isEmpty()) return false;
+		dependents.add(new Dependent(block, model, export, new ArrayList<>(positions), reps));
+		return true;
+	}
+
+	/** Does one small unit of the second pass; false once everything is done. */
+	boolean step() {
+		if (current >= dependents.size()) return false;
+		if (candidates == null) {
+			startNanos = System.nanoTime();
+			candidates = buildCandidates();
+		}
+		if (dependents.get(current).step()) {
+			current++;
+			if (current == dependents.size()) {
+				BlueMapClient.LOGGER.info("BlueMap for BTA: {} blocks depend on their neighbours ({} variants, {} ms)",
+						dependents.size(), variantCount, (System.nanoTime() - startNanos) / 1_000_000);
+			}
+		}
+		return true;
+	}
+
+	/** One meta value per distinct look of each block; blocks BTA draws elsewhere: their first 16 meta values. */
+	private List<Candidate> buildCandidates() {
+		List<Candidate> list = new ArrayList<>();
+		for (Block<?> block : exporter.blocks) {
+			if (block == Blocks.AIR) continue;
+			int[] classes = metaClasses.get(block);
+			int[] byMeta = new int[PackExporter.META_VALUES];
+			if (classes == null) {
+				int first = list.size();
+				for (int meta = 0; meta < UNRENDERED_METAS; meta++) list.add(new Candidate(block, meta));
+				// meta values past those tried count as meta 0
+				for (int meta = 0; meta < byMeta.length; meta++) byMeta[meta] = first + (meta < UNRENDERED_METAS ? meta : 0);
+			} else {
+				Map<Integer, Integer> candidateOfClass = new HashMap<>();
+				for (int meta : representativeMetas(classes)) {
+					candidateOfClass.put(classes[meta], list.size());
+					list.add(new Candidate(block, meta));
+				}
+				for (int meta = 0; meta < byMeta.length; meta++) byMeta[meta] = candidateOfClass.get(classes[meta]);
+			}
+			candidateByMeta.put(block, byMeta);
+		}
+		return list;
+	}
+
+	/** The first meta value of each distinct class. */
+	private static int[] representativeMetas(int[] classes) {
+		Map<Integer, Integer> first = new LinkedHashMap<>();
+		for (int meta = 0; meta < classes.length; meta++) first.putIfAbsent(classes[meta], meta);
+		return first.values().stream().mapToInt(Integer::intValue).toArray();
+	}
+
+	private final class Dependent {
+		final Block<?> block;
+		final BlockModel<?> model;
+		final PackExporter.BlockExport export;
+		final List<List<Integer>> positions;
+		final int[] reps;
+
+		// grouping
+		int position, candidate = -1;
+		final List<int[]> groupOf = new ArrayList<>();             // per position: group per candidate
+		final List<List<Candidate>> groupReps = new ArrayList<>(); // per position: representative per group
+		Map<Long, Integer> signatures;
+
+		// combinations
+		List<Integer> kept;
+		int[] groupCounts;
+		int combination, rep, combinations;
+		final JsonObject variants = new JsonObject();
+
+		Dependent(Block<?> block, BlockModel<?> model, PackExporter.BlockExport export, List<List<Integer>> positions, int[] reps) {
+			this.block = block;
+			this.model = model;
+			this.export = export;
+			this.positions = positions;
+			this.reps = reps;
+		}
+
+		/** One unit of work; true when the block is done. */
+		boolean step() {
+			if (position < positions.size()) {
+				stepGrouping();
+				return false;
+			}
+			if (kept == null) {
+				keepPositionsThatMatter();
+				if (kept.isEmpty()) {
+					exporter.finishBlock(block, export, null); // only lighting or culling after all
+					return true;
+				}
+			}
+			if (rep < reps.length) {
+				stepCombination();
+				return false;
+			}
+			finish();
+			return true;
+		}
+
+		private void stepGrouping() {
+			List<Integer> p = positions.get(position);
+			if (candidate < 0) {
+				signatures = new HashMap<>();
+				signatures.put(signature(p, null), 0); // empty neighbour: group 0
+				groupOf.add(new int[candidates.size()]);
+				groupReps.add(new ArrayList<>(Collections.singletonList(null)));
+				candidate = 0;
+				return;
+			}
+			Candidate c = candidates.get(candidate);
+			long signature = signature(p, c);
+			Integer group = signature == FAILED ? Integer.valueOf(0) : signatures.get(signature);
+			List<Candidate> reps = groupReps.get(position);
+			if (group == null) {
+				group = signatures.size();
+				signatures.put(signature, group);
+				reps.add(c);
+			} else if (group > 0 && better(c, reps.get(group))) {
+				reps.set(group, c);
+			}
+			groupOf.get(position)[candidate] = group;
+
+			if (++candidate >= candidates.size()) {
+				position++;
+				candidate = -1;
+			}
+		}
+
+		/**
+		 * Prefer the block itself, then blocks that don't hide whole faces as a group's stand-in: when its
+		 * combination is rendered, its neighbours are these stand-ins.
+		 */
+		private boolean better(Candidate c, Candidate current) {
+			if (current.block == block) return false;
+			if (c.block == block) return true;
+			return current.block.isSolidRender() && !c.block.isSolidRender();
+		}
+
+		private void keepPositionsThatMatter() {
+			kept = new ArrayList<>();
+			for (int i = 0; i < positions.size(); i++) if (groupReps.get(i).size() > 1) kept.add(i);
+			groupCounts = new int[kept.size()];
+			combinations = 1;
+			for (int k = 0; k < kept.size(); k++) {
+				groupCounts[k] = groupReps.get(kept.get(k)).size();
+				combinations *= groupCounts[k];
+			}
+		}
+
+		private void stepCombination() {
+			int meta = reps[rep];
+			FakeWorld world = exporter.world;
+			world.clear();
+			world.set(AT[0], AT[1], AT[2], block, meta);
+			StringBuilder code = new StringBuilder().append(export.modelIndexByMeta[meta]);
+			int rest = combination;
+			for (int k = 0; k < kept.size(); k++) {
+				int group = rest % groupCounts[k];
+				rest /= groupCounts[k];
+				code.append('.').append(group);
+				if (group == 0) continue;
+				List<Integer> p = positions.get(kept.get(k));
+				Candidate c = groupReps.get(kept.get(k)).get(group);
+				world.set(AT[0] + p.get(0), AT[1] + p.get(1), AT[2] + p.get(2), c.block, c.meta);
+			}
+			List<PackExporter.Face> faces;
+			try {
+				faces = exporter.renderPrepared(model, AT);
+			} catch (Throwable t) {
+				faces = null;
+			}
+			int index;
+			if (faces == null) {
+				index = export.modelIndexByMeta[meta];
+			} else {
+				index = exporter.modelIndex(export, block, model, meta, faces, false);
+			}
+			JsonObject variant = new JsonObject();
+			variant.addProperty("model", PackExporter.modelBase(block) + "/" + index);
+			variants.add("n=" + code, variant);
+			variantCount++;
+
+			if (++combination >= combinations) {
+				combination = 0;
+				rep++;
+			}
+		}
+
+		private void finish() {
+			// fallback for states the table can't resolve: the block alone
+			JsonObject fallback = new JsonObject();
+			fallback.addProperty("model", PackExporter.modelBase(block) + "/" + export.modelIndexByMeta[0]);
+			variants.add("", fallback);
+			exporter.finishBlock(block, export, variants);
+
+			JsonObject entry = new JsonObject();
+			JsonArray pos = new JsonArray();
+			JsonArray groups = new JsonArray();
+			for (int k : kept) {
+				JsonArray p = new JsonArray();
+				positions.get(k).forEach(p::add);
+				pos.add(p);
+				groups.add(groupTable(groupOf.get(k)));
+			}
+			entry.add("positions", pos);
+			boolean oneClass = Arrays.stream(export.modelIndexByMeta).allMatch(c -> c == export.modelIndexByMeta[0]);
+			if (!oneClass) {
+				JsonArray classes = new JsonArray();
+				for (int c : export.modelIndexByMeta) classes.add(c);
+				entry.add("metaClasses", classes);
+			}
+			entry.add("groups", groups);
+			table.add(block.namespaceId().toString(), entry);
+		}
+
+		/** {block: group} if all its meta values are in one group, {block: [group per meta]} otherwise; group 0 omitted. */
+		private JsonObject groupTable(int[] groupByCandidate) {
+			JsonObject out = new JsonObject();
+			for (Map.Entry<Block<?>, int[]> entry : candidateByMeta.entrySet()) {
+				Block<?> b = entry.getKey();
+				int[] candidateOfMeta = entry.getValue();
+				int[] byMeta = new int[PackExporter.META_VALUES];
+				boolean uniform = true, any = false;
+				for (int meta = 0; meta < byMeta.length; meta++) {
+					byMeta[meta] = groupByCandidate[candidateOfMeta[meta]];
+					if (byMeta[meta] != byMeta[0]) uniform = false;
+					if (byMeta[meta] != 0) any = true;
+				}
+				if (!any) continue;
+				String key = b.namespaceId().toString();
+				if (uniform) {
+					out.addProperty(key, byMeta[0]);
+				} else {
+					int length = byMeta.length;
+					while (length > 1 && byMeta[length - 1] == 0) length--;
+					JsonArray array = new JsonArray();
+					for (int meta = 0; meta < length; meta++) array.add(byMeta[meta]);
+					out.add(key, array);
+				}
+			}
+			return out;
+		}
+
+		/**
+		 * A fingerprint of what the block looks like (for every representative meta) with candidate {@code c} at
+		 * {@code p}: positions and texture coordinates of its faces, in any order, except faces on its side towards
+		 * {@code p}. {@link #FAILED} if rendering fails.
+		 */
+		private long signature(List<Integer> p, Candidate c) {
+			long out = 17;
+			FakeWorld world = exporter.world;
+			RecordingTessellator tess = exporter.tess;
+			for (int meta : reps) {
+				world.clear();
+				world.set(AT[0], AT[1], AT[2], block, meta);
+				if (c != null) world.set(AT[0] + p.get(0), AT[1] + p.get(1), AT[2] + p.get(2), c.block, c.meta);
+				tess.reset();
+				try {
+					model.render(tess, world, new TilePos(AT[0], AT[1], AT[2]));
+				} catch (Throwable t) {
+					return FAILED;
+				}
+				List<RecordingTessellator.Vertex> v = tess.vertices();
+				long faces = 0; // sum of face hashes: the order BTA draws faces in doesn't matter
+				int count = 0;
+				for (int i = 0; i + 3 < v.size(); i += 4) {
+					if (onSideTowards(v.subList(i, i + 4), p)) continue;
+					long h = 0x9E3779B97F4A7C15L;
+					for (int j = 0; j < 4; j++) {
+						RecordingTessellator.Vertex x = v.get(i + j);
+						h = mix(h, Math.round((x.x() - AT[0]) * 256));
+						h = mix(h, Math.round((x.y() - AT[1]) * 256));
+						h = mix(h, Math.round((x.z() - AT[2]) * 256));
+						h = mix(h, Math.round(x.u() * 65536));
+						h = mix(h, Math.round(x.v() * 65536));
+					}
+					faces += h;
+					count++;
+				}
+				out = mix(mix(out, faces), count);
+			}
+			return out == FAILED ? FAILED + 1 : out;
+		}
+	}
+
+	private static final long FAILED = Long.MIN_VALUE;
+
+	private static long mix(long h, long value) {
+		h ^= value + 0x9E3779B97F4A7C15L + (h << 6) + (h >>> 2);
+		h *= 0xBF58476D1CE4E5B9L;
+		return h ^ (h >>> 31);
+	}
+
+	/** True if all four corners lie on the block's side towards a face-adjacent position. */
+	private static boolean onSideTowards(List<RecordingTessellator.Vertex> quad, List<Integer> p) {
+		int axis = -1, nonZero = 0;
+		for (int k = 0; k < 3; k++) if (p.get(k) != 0) { axis = k; nonZero++; }
+		if (nonZero != 1) return false;
+		double plane = p.get(axis) > 0 ? 1 : 0;
+		for (RecordingTessellator.Vertex x : quad) {
+			double c = axis == 0 ? x.x() - AT[0] : axis == 1 ? x.y() - AT[1] : x.z() - AT[2];
+			if (Math.abs(c - plane) > 1e-4) return false;
+		}
+		return true;
+	}
+
+}

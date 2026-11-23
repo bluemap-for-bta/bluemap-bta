@@ -5,17 +5,26 @@ import de.bluecolored.bluecommands.brigadier.BrigadierBridge;
 import de.bluecolored.bluemap.common.BlueMapService;
 import de.bluecolored.bluemap.common.commands.BrigadierExecutionHandler;
 import de.bluecolored.bluemap.common.commands.Commands;
+import de.bluecolored.bluemap.common.plugin.BtaColorSeasons;
 import de.bluecolored.bluemap.common.plugin.Plugin;
 import de.bluecolored.bluemap.common.serverinterface.Player;
 import de.bluecolored.bluemap.common.serverinterface.Server;
 import de.bluecolored.bluemap.common.serverinterface.ServerEventListener;
 import de.bluecolored.bluemap.common.serverinterface.ServerWorld;
 import de.bluecolored.bluemap.core.logger.Logger;
+import de.bluecolored.bluemap.core.map.hires.block.color.BtaColorizerCalculator;
 import de.bluecolored.bluemap.core.util.Key;
 import de.bluecolored.bluemap.core.world.BlockState;
+import de.bluecolored.bluemap.core.world.bta.BtaColorSeason;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.minecraft.core.Global;
 import net.minecraft.core.net.command.CommandManager;
+import net.minecraft.core.world.noise.ImprovedPerlinNoise;
+import net.minecraft.core.world.season.Season;
+import net.minecraft.core.world.season.Seasons;
+import net.minecraft.core.world.type.WorldType;
+import net.minecraft.core.world.type.WorldTypes;
+import net.minecraft.core.world.type.tag.WorldTypeTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.entity.player.PlayerServer;
 import net.minecraft.server.world.WorldServer;
@@ -27,9 +36,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -45,12 +56,19 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 
 	private static @Nullable BlueMapServer instance;
 
+	/** BTA's colour noise for tall grass and autumn oak leaves (same seed as BTA's block colours). */
+	private static final ImprovedPerlinNoise COLOR_NOISE = new ImprovedPerlinNoise(new Random(0L));
+	private static final int COLOR_SEASON_INTERVAL_TICKS = 20;
+
 	private final Plugin plugin;
 	private final Map<UUID, Player> onlinePlayers = new ConcurrentHashMap<>();
 	private final List<BtaPlayer> onlinePlayerList = Collections.synchronizedList(new ArrayList<>());
 	private int playerUpdateIndex = 0;
 	private final List<ServerEventListener> listeners = new CopyOnWriteArrayList<>();
 	private volatile @Nullable MinecraftServer server;
+	/** The worlds' colour seasons by dimension, sampled on the server thread (see {@link #sampleColorSeasons}). */
+	private final Map<Key, BtaColorSeason> colorSeasons = new ConcurrentHashMap<>();
+	private int colorSeasonTicks = 0;
 
 	public BlueMapServer() {
 		Logger.global.clear();
@@ -62,6 +80,8 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 	public void onInitializeServer() {
 		instance = this;
 		RegistryExport.afterExport(this::onServerStarted);
+		BtaColorSeasons.setProvider(colorSeasons::get);
+		BtaColorizerCalculator.setNoise(COLOR_NOISE::getValue);
 
 		// BTA's own (Brigadier) command registration; commands only work once the server has started
 		CommandManager.registerServerCommand(dispatcher -> BrigadierBridge.createCommandNodes(
@@ -73,6 +93,7 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 
 	private void onServerStarted(MinecraftServer server) {
 		this.server = server;
+		sampleColorSeasons(server); // before BlueMap loads: its first renders already use the season
 		new Thread(() -> {
 			Logger.global.logInfo("Loading BlueMap...");
 			try {
@@ -135,6 +156,33 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 			host.updateSomePlayers();
 		} catch (RuntimeException e) {
 			Logger.global.logError("Exception trying to update players", e);
+		}
+		if (++host.colorSeasonTicks >= COLOR_SEASON_INTERVAL_TICKS) {
+			host.colorSeasonTicks = 0;
+			try {
+				host.sampleColorSeasons(server);
+			} catch (RuntimeException e) {
+				Logger.global.logError("Exception trying to read the seasons", e);
+			}
+		}
+	}
+
+	/**
+	 * Reads what decides each world's colour maps, like BTA's {@code Colorizer}: the current season, the special
+	 * overworld types with their own maps (hell, winter), the dimension, and whether it's a retro world type.
+	 */
+	private void sampleColorSeasons(MinecraftServer server) {
+		if (server.dimensionWorlds == null) return;
+		for (WorldServer world : server.dimensionWorlds.values()) {
+			Season current = world.getSeasonManager() == null ? null : world.getSeasonManager().getCurrentSeason();
+			String season = current == null || current == Seasons.NULL ? null
+					: current.getId().replace('.', '_').toLowerCase(Locale.ROOT);
+			WorldType type = world.getWorldType();
+			String worldType = type == WorldTypes.OVERWORLD_HELL ? "hell" : type == WorldTypes.OVERWORLD_WINTER ? "winter" : null;
+			String dimension = world.dimension.languageKey.replace('.', '_').toLowerCase(Locale.ROOT);
+			boolean retro = type != null && type.hasTag(WorldTypeTags.RETRO);
+			colorSeasons.put(new Key("minecraft", world.dimension.languageKey),
+					new BtaColorSeason(season, worldType, dimension, retro));
 		}
 	}
 
