@@ -1,0 +1,12 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "bluemapbta.client.mixin",
+	"compatibilityLevel": "JAVA_${java}",
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"client": [
+		"ColorizerAccessor"
+	]
+}

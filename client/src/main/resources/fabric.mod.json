@@ -3,9 +3,12 @@
 	"id": "bluemap-bta-client",
 	"version": "${version}",
 	"name": "BlueMap for BTA: Client",
-	"description": "Client side of BlueMap for BTA. Currently a Phase 4 spike: records how BTA's renderers draw every block and writes the result to bluemap-bta/spike.zip.",
+	"description": "Exports BTA's block models and textures (mods included) as a resource pack for BlueMap for BTA: bluemap-bta/bta-extracted.zip in the instance folder.",
 	"license": "MIT",
 	"environment": "client",
+	"mixins": [
+		"bluemap-bta-client.mixins.json"
+	],
 	"entrypoints": {
 		"client": [
 			"bluemapbta.client.BlueMapClient"

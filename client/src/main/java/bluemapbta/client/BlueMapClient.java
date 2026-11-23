@@ -1,6 +1,6 @@
 package bluemapbta.client;
 
-import bluemapbta.client.spike.SpikeDump;
+import bluemapbta.client.export.PackExporter;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
@@ -24,9 +24,9 @@ public final class BlueMapClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		ClientEvents.AFTER_CLIENT_START.listen(Key.of(MOD_ID), () -> {
 			try {
-				SpikeDump.run(dataFolder());
+				PackExporter.run(dataFolder());
 			} catch (Throwable t) {
-				LOGGER.error("BlueMap for BTA spike dump failed", t);
+				LOGGER.error("BlueMap for BTA: exporting the resource pack failed", t);
 			}
 		});
 	}
