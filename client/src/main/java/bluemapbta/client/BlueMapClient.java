@@ -24,7 +24,7 @@ public final class BlueMapClient implements ClientModInitializer {
 	private static final long BUDGET_TITLE_SCREEN = TimeUnit.MILLISECONDS.toNanos(6);
 	private static final long BUDGET_IN_WORLD = TimeUnit.MILLISECONDS.toNanos(2);
 	/** How long the "ready" or "failed" line stays on screen. */
-	private static final long DONE_MESSAGE_MILLIS = 5000, FAILED_MESSAGE_MILLIS = 15000;
+	private static final long DONE_MESSAGE_MILLIS = 5000, OLDER_PACKS_MESSAGE_MILLIS = 10000, FAILED_MESSAGE_MILLIS = 15000;
 	private static final String FAILED_MESSAGE = "BlueMap: preparing map resources failed (see the log)";
 
 	private static PackExporter export;
@@ -65,8 +65,11 @@ public final class BlueMapClient implements ClientModInitializer {
 				if (export != null) export.step(mc.currentWorld == null ? BUDGET_TITLE_SCREEN : BUDGET_IN_WORLD);
 				if (export != null && export.isWritten()) {
 					boolean failed = export.hasFailed();
+					int older = export.olderPacks();
 					export = null;
 					if (failed) showStatus(FAILED_MESSAGE, FAILED_MESSAGE_MILLIS);
+					else if (older > 0) showStatus("BlueMap: map resources ready (" + older + " older pack" +
+							(older == 1 ? "" : "s") + " in bluemap-bta/ can be deleted)", OLDER_PACKS_MESSAGE_MILLIS);
 					else showStatus("BlueMap: map resources ready", DONE_MESSAGE_MILLIS);
 				}
 			} catch (Throwable t) {

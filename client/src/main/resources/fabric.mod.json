@@ -3,7 +3,7 @@
 	"id": "bluemap-bta-client",
 	"version": "${version}",
 	"name": "BlueMap for BTA: Client",
-	"description": "Exports BTA's block models and textures (mods included) as a resource pack for BlueMap for BTA: bluemap-bta/bta-extracted.zip in the instance folder.",
+	"description": "Exports BTA's block models and textures (mods included) as a resource pack for BlueMap for BTA: bluemap-bta/bluemap-bta-resources-<hash>.zip in the instance folder.",
 	"license": "MIT",
 	"environment": "client",
 	"mixins": [

@@ -59,14 +59,17 @@ import java.util.zip.ZipOutputStream;
  * each metadata value into a {@link RecordingTessellator}, and the recorded faces become raw-face ({@code quads})
  * models of the BlueMap for BTA fork (see the fork's {@code docs/bta-resource-pack.md}).
  * <p>
- * The pack is written to {@code <instance>/bluemap-bta/bta-extracted.zip} and only rebuilt when the mod list or the
- * loaded block textures change.
+ * The pack is written to {@code <instance>/bluemap-bta/bluemap-bta-resources-<hash>.zip}, the hash identifying the
+ * exporter version, mods, block textures and settings, and only built when there is no pack for them yet. Older
+ * packs are kept (switching back reuses one) and pointed out to the player, who may delete them.
  */
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
 	private static final int FORMAT = 15;
-	public static final String PACK_FILE = "bta-extracted.zip";
+	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
+	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
+	private static final int HASH_LENGTH = 16;
 	private static final String INFO_FILE = "bluemap-bta-extract.json";
 	private static final String NAMESPACE = "bluemap-bta";
 
@@ -126,10 +129,11 @@ public final class PackExporter {
 
 	/** Starts an export unless the existing pack is up to date; returns the running export, or null. */
 	public static PackExporter start(Path dataFolder) {
-		Path zip = dataFolder.resolve(PACK_FILE);
 		String fingerprint = fingerprint();
+		Path zip = dataFolder.resolve(PACK_PREFIX + fingerprint.substring(0, HASH_LENGTH) + PACK_SUFFIX);
 		if (fingerprint.equals(readFingerprint(zip))) {
 			BlueMapClient.LOGGER.info("BlueMap for BTA: {} is up to date", zip);
+			logOlderPacks(zip);
 			return null;
 		}
 		BlueMapClient.LOGGER.info("BlueMap for BTA: exporting the resource pack in the background ...");
@@ -170,6 +174,35 @@ public final class PackExporter {
 			return true;
 		}
 		return false;
+	}
+
+	private volatile int olderPacks;
+
+	/** After writing: how many older packs (other mods, textures or settings) are in the folder. */
+	public int olderPacks() {
+		return olderPacks;
+	}
+
+	/**
+	 * Lists the other packs in the pack's folder (made for other mods, textures or settings): kept, so switching
+	 * back reuses one, but the player may delete them. Returns how many there are.
+	 */
+	private static int logOlderPacks(Path current) {
+		List<String> older = new ArrayList<>();
+		try (var files = Files.list(current.toAbsolutePath().getParent())) {
+			files.map(f -> f.getFileName().toString())
+					.filter(n -> n.startsWith(PACK_PREFIX) && n.endsWith(PACK_SUFFIX) || n.equals("bta-extracted.zip"))
+					.filter(n -> !n.equals(current.getFileName().toString()))
+					.sorted()
+					.forEach(older::add);
+		} catch (IOException e) {
+			return 0;
+		}
+		if (!older.isEmpty()) {
+			BlueMapClient.LOGGER.info("BlueMap for BTA: older map resource packs in {} (other mods, textures or settings; " +
+					"delete them if you no longer need them): {}", current.toAbsolutePath().getParent(), String.join(", ", older));
+		}
+		return older.size();
 	}
 
 	/** True once the pack file is written (or writing it failed, see {@link #hasFailed}). */
@@ -305,7 +338,7 @@ public final class PackExporter {
 		Thread writer = new Thread(() -> {
 			try {
 				Files.createDirectories(zip.toAbsolutePath().getParent());
-				Path tmp = zip.resolveSibling(PACK_FILE + ".tmp");
+				Path tmp = zip.resolveSibling(zip.getFileName() + ".tmp");
 				try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(tmp))) {
 					for (Map.Entry<String, String> file : texts.entrySet()) putText(out, file.getKey(), file.getValue());
 					for (Map.Entry<String, BufferedImage> image : images.entrySet()) putImage(out, image.getKey(), image.getValue());
@@ -315,6 +348,7 @@ public final class PackExporter {
 						exported, modelCount, usedIcons.size(), skipped.size(), warnings.size(), zip,
 						renderMillis, System.currentTimeMillis() - startTime);
 				for (String warning : warnings) BlueMapClient.LOGGER.warn("BlueMap for BTA export: {}", warning);
+				olderPacks = logOlderPacks(zip);
 			} catch (Throwable t) {
 				failed = true;
 				BlueMapClient.LOGGER.error("BlueMap for BTA: writing the resource pack failed", t);
