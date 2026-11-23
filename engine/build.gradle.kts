@@ -33,6 +33,16 @@ val shadowJar = tasks.named<ShadowJar>("shadowJar") {
 	archiveClassifier = "shadow"
 	applyBlueMapRelocations(this)
 
+	// BTA ships Brigadier with some classes renamed (same methods). Point BlueCommands' bridge at BTA's names.
+	// Check these when BTA updates: a missing class fails server startup with NoClassDefFoundError.
+	mapOf(
+		"builder.LiteralArgumentBuilder" to "builder.ArgumentBuilderLiteral",
+		"builder.RequiredArgumentBuilder" to "builder.ArgumentBuilderRequired",
+		"arguments.StringArgumentType" to "arguments.ArgumentTypeString",
+		"arguments.DoubleArgumentType" to "arguments.ArgumentTypeDouble",
+		"arguments.LongArgumentType" to "arguments.ArgumentTypeLong"
+	).forEach { (upstream, bta) -> relocate("com.mojang.brigadier.$upstream", "com.mojang.brigadier.$bta") }
+
 	// Not relocated correctly and not needed (same as upstream's Fabric build).
 	exclude("META-INF/services/net.kyori.adventure*")
 	exclude("META-INF/services/org.spongepowered.configurate*")
