@@ -1,6 +1,7 @@
 package bluemapbta.server;
 
 import bluemapbta.registryexport.RegistryExport;
+import de.bluecolored.bluemap.common.BlueMapService;
 import de.bluecolored.bluemap.common.plugin.Plugin;
 import de.bluecolored.bluemap.common.serverinterface.Player;
 import de.bluecolored.bluemap.common.serverinterface.Server;
@@ -115,21 +116,28 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 	}
 
 	/**
-	 * Updates a few players each tick, so every player is updated about once a second (at 20 ticks per second)
-	 * without a spike on one tick. Same scheme as upstream's Fabric implementation.
+	 * Updates a few players each tick, so every player is updated once per {@code player-update-interval}
+	 * (plugin.conf, default 1 s = 20 ticks) without a spike on one tick. Same scheme as upstream's Fabric
+	 * implementation, which uses a fixed 20 ticks.
 	 */
 	private void updateSomePlayers() {
+		int ticksPerRound = Math.max(playerUpdateInterval() / 50, 1);
 		synchronized (onlinePlayerList) {
 			int onlinePlayerCount = onlinePlayerList.size();
 			if (onlinePlayerCount == 0) return;
 
-			int playersToBeUpdated = Math.max(onlinePlayerCount / 20, 1);
+			int playersToBeUpdated = Math.max(onlinePlayerCount / ticksPerRound, 1);
 			for (int i = 0; i < playersToBeUpdated; i++) {
 				playerUpdateIndex++;
-				if (playerUpdateIndex >= 20 && playerUpdateIndex >= onlinePlayerCount) playerUpdateIndex = 0;
+				if (playerUpdateIndex >= ticksPerRound && playerUpdateIndex >= onlinePlayerCount) playerUpdateIndex = 0;
 				if (playerUpdateIndex < onlinePlayerCount) onlinePlayerList.get(playerUpdateIndex).update();
 			}
 		}
+	}
+
+	private int playerUpdateInterval() {
+		BlueMapService blueMap = plugin.isLoaded() ? plugin.getBlueMap() : null;
+		return blueMap != null ? blueMap.getConfig().getPluginConfig().getPlayerUpdateInterval() : 1000;
 	}
 
 	@Override
