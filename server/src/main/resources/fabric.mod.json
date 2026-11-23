@@ -1,0 +1,23 @@
+{
+	"schemaVersion": 1,
+	"id": "bluemap-bta-server",
+	"version": "${version}",
+	"name": "BlueMap for BTA: Server",
+	"description": "Runs BlueMap on a BTA dedicated server: renders the worlds and serves the web map.",
+	"license": "MIT",
+	"environment": "server",
+	"entrypoints": {
+		"server": [
+			"bluemapbta.server.BlueMapServer"
+		]
+	},
+	"mixins": [
+		"bluemap-bta-server.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=${fabricloader}",
+		"java": ">=${java}",
+		"bluemap-bta-engine": "*",
+		"bluemap-bta-registry-export": "*"
+	}
+}

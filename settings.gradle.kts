@@ -18,4 +18,5 @@ includeBuild("../bluemap") {
 
 // Each module is its own Fabric mod; the root project bundles them all into one jar.
 include("engine")
+include("server")
 include("registry-export")

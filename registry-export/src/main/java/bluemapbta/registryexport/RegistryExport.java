@@ -29,6 +29,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -47,7 +49,17 @@ public final class RegistryExport {
 	/** Block metadata is stored in one byte per block. */
 	private static final int META_VALUES = 256;
 
+	private static final List<Consumer<MinecraftServer>> AFTER_EXPORT = new CopyOnWriteArrayList<>();
+
 	private RegistryExport() {}
+
+	/**
+	 * Registers a listener that runs on the server thread after each export attempt (successful or not), once the
+	 * server has started and its worlds are loaded. Other modules use this to start work that reads the export.
+	 */
+	public static void afterExport(Consumer<MinecraftServer> listener) {
+		AFTER_EXPORT.add(listener);
+	}
 
 	public static void export(MinecraftServer server) {
 		Path file = FabricLoader.getInstance().getConfigDir().resolve("bluemap-bta").resolve("bta-registry.json");
@@ -63,6 +75,13 @@ public final class RegistryExport {
 			LOGGER.info("Wrote BTA registry export to {}", file);
 		} catch (IOException | RuntimeException e) {
 			LOGGER.error("Failed to write BTA registry export to {}", file, e);
+		}
+		for (Consumer<MinecraftServer> listener : AFTER_EXPORT) {
+			try {
+				listener.accept(server);
+			} catch (RuntimeException e) {
+				LOGGER.error("Registry export listener failed", e);
+			}
 		}
 	}
 
