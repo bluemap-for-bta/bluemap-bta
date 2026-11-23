@@ -11,6 +11,7 @@ plugins {
 dependencies {
 	// Provided at runtime by the engine module (relocated).
 	"compileOnly"(libs.bluemapCommon)
+	"compileOnly"(libs.bluecommandsBrigadier)
 	"compileOnly"(project(":registry-export"))
 }
 

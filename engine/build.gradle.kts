@@ -17,6 +17,10 @@ dependencies {
 		exclude(group = "com.google.code.gson", module = "gson")
 		exclude(group = "com.flowpowered", module = "flow-math")
 	}
+	// BTA ships Brigadier itself; only the bridge is bundled
+	"shadowInclude"(libs.bluecommandsBrigadier) {
+		exclude(group = "com.mojang", module = "brigadier")
+	}
 	"implementation"(libs.flowMath)
 	"include"(libs.flowMath)
 }

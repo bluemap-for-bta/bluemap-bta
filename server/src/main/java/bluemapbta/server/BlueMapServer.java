@@ -1,7 +1,10 @@
 package bluemapbta.server;
 
 import bluemapbta.registryexport.RegistryExport;
+import de.bluecolored.bluecommands.brigadier.BrigadierBridge;
 import de.bluecolored.bluemap.common.BlueMapService;
+import de.bluecolored.bluemap.common.commands.BrigadierExecutionHandler;
+import de.bluecolored.bluemap.common.commands.Commands;
 import de.bluecolored.bluemap.common.plugin.Plugin;
 import de.bluecolored.bluemap.common.serverinterface.Player;
 import de.bluecolored.bluemap.common.serverinterface.Server;
@@ -12,6 +15,7 @@ import de.bluecolored.bluemap.core.util.Key;
 import de.bluecolored.bluemap.core.world.BlockState;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.minecraft.core.Global;
+import net.minecraft.core.net.command.CommandManager;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.entity.player.PlayerServer;
 import net.minecraft.server.world.WorldServer;
@@ -58,6 +62,13 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 	public void onInitializeServer() {
 		instance = this;
 		RegistryExport.afterExport(this::onServerStarted);
+
+		// BTA's own (Brigadier) command registration; commands only work once the server has started
+		CommandManager.registerServerCommand(dispatcher -> BrigadierBridge.createCommandNodes(
+				Commands.create(plugin),
+				new BrigadierExecutionHandler(plugin),
+				(net.minecraft.core.net.command.CommandSource source) -> new BtaCommandSource(server, source)
+		).forEach(dispatcher.getRoot()::addChild));
 	}
 
 	private void onServerStarted(MinecraftServer server) {
@@ -90,6 +101,8 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 		if (server == null) return;
 
 		BtaPlayer btaPlayer = new BtaPlayer(server, player, getWorldFolder(server));
+		// the same account may log in again while its old session is still connected: replace it
+		host.onlinePlayerList.removeIf(p -> p.getUuid().equals(btaPlayer.getUuid()));
 		host.onlinePlayers.put(btaPlayer.getUuid(), btaPlayer);
 		host.onlinePlayerList.add(btaPlayer);
 		for (ServerEventListener listener : host.listeners) listener.onPlayerJoin(btaPlayer.getUuid());
@@ -100,6 +113,16 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 		if (host == null) return;
 
 		UUID uuid = player.uuid;
+
+		// When the same account logs in twice, BTA disconnects the old session after the new one has joined:
+		// keep tracking the player if another entity with this UUID is still online.
+		MinecraftServer server = host.server;
+		if (server != null) {
+			for (PlayerServer other : server.playerList.playerEntities) {
+				if (other != player && uuid.equals(other.uuid)) return;
+			}
+		}
+
 		host.onlinePlayers.remove(uuid);
 		host.onlinePlayerList.removeIf(p -> p.getUuid().equals(uuid));
 		for (ServerEventListener listener : host.listeners) listener.onPlayerLeave(uuid);
@@ -180,7 +203,7 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 	/**
 	 * The folder the server loaded its world from: the command-line world argument, else {@code level-name}.
 	 */
-	private static Path getWorldFolder(MinecraftServer server) {
+	static Path getWorldFolder(MinecraftServer server) {
 		String levelName = server.argWorld != null ?
 				server.argWorld :
 				server.propertyManager.getStringProperty("level-name", "world");

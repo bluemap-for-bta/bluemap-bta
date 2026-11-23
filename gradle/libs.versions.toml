@@ -32,6 +32,8 @@ lwjgl = "3.3.3"
 
 # Must match the version in the BlueMap fork (workspace/bluemap/gradle/libs.versions.toml).
 flowMath = "1.0.3"
+# Must match the version in the BlueMap fork.
+bluecommands = "1.3.4"
 # Same plugin version as the BlueMap fork's CLI build.
 shadow = "9.6.1"
 
@@ -48,6 +50,8 @@ slf4jApi = { group = "org.slf4j", name = "slf4j-api", version.ref = "slf4jApi" }
 # https://piston-data.mojang.com/v1/objects/43db9b498cb67058d2e12d394e6507722e71bb45/client.jar
 clientJar = { group = "objects", name = "client", version = "43db9b498cb67058d2e12d394e6507722e71bb45" }
 flowMath = { group = "com.flowpowered", name = "flow-math", version.ref = "flowMath" }
+# BlueMap's command library bridge to Brigadier (BTA's command system).
+bluecommandsBrigadier = { group = "de.bluecolored", name = "bluecommands-brigadier", version.ref = "bluecommands" }
 # Built from source: workspace/bluemap (see settings.gradle.kts).
 bluemapCommon = { group = "de.bluecolored", name = "bluemap-common" }
 joml = { group = "org.joml", name = "joml", version.ref = "joml" }
