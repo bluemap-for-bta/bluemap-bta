@@ -13,6 +13,7 @@ import net.minecraft.client.render.block.color.BlockColorDispatcher;
 import net.minecraft.client.render.block.model.BlockModel;
 import net.minecraft.client.render.block.model.BlockModelDispatcher;
 import net.minecraft.client.render.block.model.BlockModelEmpty;
+import net.minecraft.client.render.block.model.BlockModelFluid;
 import net.minecraft.client.render.colorizer.Colorizer;
 import net.minecraft.client.render.colorizer.Colorizers;
 import net.minecraft.client.render.texturepack.TexturePack;
@@ -57,7 +58,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 2;
+	private static final int FORMAT = 3;
 	public static final String PACK_FILE = "bta-extracted.zip";
 	private static final String INFO_FILE = "bluemap-bta-extract.json";
 	private static final String NAMESPACE = "bluemap-bta";
@@ -118,6 +119,17 @@ public final class PackExporter {
 			BlockModel<?> model = models.getDispatch(block);
 			if (model == null || model instanceof BlockModelEmpty) {
 				skipped.add(key); // drawn elsewhere (tile entities); the placeholder pack stays the fallback
+				continue;
+			}
+
+			if (model instanceof BlockModelFluid) {
+				try {
+					exportFluid(block, model, files, blockColors, blockProperties);
+					exportedBlocks++;
+					modelCount++;
+				} catch (Throwable t) {
+					warnings.add(key + ": " + t);
+				}
 				continue;
 			}
 
@@ -290,6 +302,60 @@ public final class PackExporter {
 				warnings.add("colormap " + field.getName() + ": " + t);
 			}
 		}
+	}
+
+	/**
+	 * Fluids go to BlueMap's liquid renderer, which shapes the surface from the neighbouring fluid levels (BTA keeps
+	 * the level in the metadata) and hides faces between blocks of the same fluid. The textures are the ones BTA
+	 * draws on the top (still) and sides (flowing) of a lone source block.
+	 */
+	private void exportFluid(Block<?> block, BlockModel<?> model, Map<String, String> files, JsonObject blockColors,
+							 JsonObject blockProperties) {
+		List<Face> faces = render(block, model, 0, POSITIONS[0], false);
+		IconCoordinate still = null, flow = null;
+		int tint = -1;
+		BlockColor blockColor = colors.getDispatch(block);
+		for (Face face : faces) {
+			if (face.side == Side.posY && still == null) still = face.icon;
+			if (face.side == Side.posX && flow == null) flow = face.icon;
+			if (tint < 0) tint = faceTint(face, blockColor, model, 0);
+		}
+		if (still == null) still = flow;
+		if (flow == null) flow = still;
+		if (still == null) throw new IllegalStateException("fluid draws no faces");
+		usedIcons.add(still);
+		usedIcons.add(flow);
+
+		NamespaceID id = block.namespaceId();
+		String modelPath = NAMESPACE + ":extracted/" + id.namespace() + "/" + id.value() + "/fluid";
+		JsonObject textures = new JsonObject();
+		textures.addProperty("particle", texturePath(still));
+		textures.addProperty("still", texturePath(still));
+		textures.addProperty("flow", texturePath(flow));
+		JsonObject modelJson = new JsonObject();
+		modelJson.add("textures", textures);
+		files.put("assets/" + NAMESPACE + "/models/extracted/" + id.namespace() + "/" + id.value() + "/fluid.json", GSON.toJson(modelJson));
+
+		JsonObject variant = new JsonObject();
+		variant.addProperty("renderer", "bluemap:liquid");
+		variant.addProperty("model", modelPath);
+		JsonObject variants = new JsonObject();
+		variants.add("", variant);
+		JsonObject blockState = new JsonObject();
+		blockState.add("variants", variants);
+		files.put("assets/" + id.namespace() + "/blockstates/" + id.value() + ".json", GSON.toJson(blockState));
+
+		String key = id.toString();
+		if (tint >= 0) blockColors.addProperty(key, hex(tint));
+		JsonObject props = new JsonObject();
+		props.addProperty("fluid", fluidGroup(block));
+		blockProperties.add(key, props);
+	}
+
+	/** Blocks of one fluid (still and flowing water) share a material; the group is named after its first block. */
+	private final Map<Object, String> fluidGroups = new HashMap<>();
+	private String fluidGroup(Block<?> block) {
+		return fluidGroups.computeIfAbsent(block.getMaterial(), material -> block.namespaceId().toString());
 	}
 
 	/** Renders one block alone (surrounded by air) and returns its faces, relative to the block. */
