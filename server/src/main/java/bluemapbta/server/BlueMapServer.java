@@ -12,6 +12,7 @@ import de.bluecolored.bluemap.core.world.BlockState;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.minecraft.core.Global;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.entity.player.PlayerServer;
 import net.minecraft.server.world.WorldServer;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.LoggerFactory;
@@ -41,6 +42,8 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 
 	private final Plugin plugin;
 	private final Map<UUID, Player> onlinePlayers = new ConcurrentHashMap<>();
+	private final List<BtaPlayer> onlinePlayerList = Collections.synchronizedList(new ArrayList<>());
+	private int playerUpdateIndex = 0;
 	private final List<ServerEventListener> listeners = new CopyOnWriteArrayList<>();
 	private volatile @Nullable MinecraftServer server;
 
@@ -75,7 +78,58 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 		if (host == null || host.server != server) return;
 		host.plugin.unload();
 		host.server = null;
+		host.onlinePlayers.clear();
+		host.onlinePlayerList.clear();
 		Logger.global.logInfo("BlueMap unloaded!");
+	}
+
+	public static void onPlayerJoin(PlayerServer player) {
+		BlueMapServer host = instance;
+		MinecraftServer server = host != null ? host.server : null;
+		if (server == null) return;
+
+		BtaPlayer btaPlayer = new BtaPlayer(server, player, getWorldFolder(server));
+		host.onlinePlayers.put(btaPlayer.getUuid(), btaPlayer);
+		host.onlinePlayerList.add(btaPlayer);
+		for (ServerEventListener listener : host.listeners) listener.onPlayerJoin(btaPlayer.getUuid());
+	}
+
+	public static void onPlayerLeave(PlayerServer player) {
+		BlueMapServer host = instance;
+		if (host == null) return;
+
+		UUID uuid = player.uuid;
+		host.onlinePlayers.remove(uuid);
+		host.onlinePlayerList.removeIf(p -> p.getUuid().equals(uuid));
+		for (ServerEventListener listener : host.listeners) listener.onPlayerLeave(uuid);
+	}
+
+	public static void onServerTick(MinecraftServer server) {
+		BlueMapServer host = instance;
+		if (host == null || host.server != server) return;
+		try {
+			host.updateSomePlayers();
+		} catch (RuntimeException e) {
+			Logger.global.logError("Exception trying to update players", e);
+		}
+	}
+
+	/**
+	 * Updates a few players each tick, so every player is updated about once a second (at 20 ticks per second)
+	 * without a spike on one tick. Same scheme as upstream's Fabric implementation.
+	 */
+	private void updateSomePlayers() {
+		synchronized (onlinePlayerList) {
+			int onlinePlayerCount = onlinePlayerList.size();
+			if (onlinePlayerCount == 0) return;
+
+			int playersToBeUpdated = Math.max(onlinePlayerCount / 20, 1);
+			for (int i = 0; i < playersToBeUpdated; i++) {
+				playerUpdateIndex++;
+				if (playerUpdateIndex >= 20 && playerUpdateIndex >= onlinePlayerCount) playerUpdateIndex = 0;
+				if (playerUpdateIndex < onlinePlayerCount) onlinePlayerList.get(playerUpdateIndex).update();
+			}
+		}
 	}
 
 	@Override
