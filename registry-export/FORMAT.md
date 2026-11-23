@@ -1,6 +1,6 @@
 # `bta-registry.json` format (version 1)
 
-Written by the `registry-export` module to `config/btabluemap/bta-registry.json` each time the server finishes starting, after all dimension worlds have loaded. The file is replaced atomically.
+Written by the `registry-export` module to `config/bluemap-bta/bta-registry.json` each time the server finishes starting, after all dimension worlds have loaded. The file is replaced atomically.
 
 **Why it exists:** BTA saves store blocks as numeric IDs plus metadata, but don't record which ID belongs to which block. Mods can assign IDs per server, so the table has to come from the running game. BlueMap's BTA world loader reads this file.
 

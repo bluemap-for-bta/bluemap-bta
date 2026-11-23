@@ -65,7 +65,7 @@ allprojects {
 
 	// Ship the licence in every jar (root bundle and each nested module).
 	tasks.withType<Jar>().configureEach {
-		from(rootProject.file("LICENSE")) { rename { "LICENSE_btabluemap" } }
+		from(rootProject.file("LICENSE")) { rename { "LICENSE_bluemap-bta" } }
 	}
 
 	// Removes outdated dependencies pulled in by BTA's manifest.json (same as the template).

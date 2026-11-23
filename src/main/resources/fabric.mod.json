@@ -1,8 +1,8 @@
 {
 	"schemaVersion": 1,
-	"id": "btabluemap",
+	"id": "bluemap-bta",
 	"version": "${version}",
-	"name": "BTA BlueMap (working title)",
+	"name": "BlueMap for BTA",
 	"description": "BlueMap for Better than Adventure. Work in progress.",
 	"authors": [],
 	"license": "MIT",

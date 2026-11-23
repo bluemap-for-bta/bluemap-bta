@@ -1,6 +1,6 @@
-package btabluemap.registryexport.mixin;
+package bluemapbta.registryexport.mixin;
 
-import btabluemap.registryexport.RegistryExport;
+import bluemapbta.registryexport.RegistryExport;
 import net.minecraft.server.MinecraftServer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class MinecraftServerMixin {
 
 	@Inject(method = "startServer", at = @At("RETURN"))
-	private void btabluemap$afterStartServer(CallbackInfoReturnable<Boolean> cir) {
+	private void bluemapbta$afterStartServer(CallbackInfoReturnable<Boolean> cir) {
 		if (Boolean.TRUE.equals(cir.getReturnValue())) RegistryExport.export((MinecraftServer) (Object) this);
 	}
 

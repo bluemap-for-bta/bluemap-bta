@@ -1,4 +1,4 @@
-package btabluemap.registryexport;
+package bluemapbta.registryexport;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -32,13 +32,13 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Writes the live BTA registries (blocks, biomes, dimensions) to {@code config/btabluemap/bta-registry.json}
+ * Writes the live BTA registries (blocks, biomes, dimensions) to {@code config/bluemap-bta/bta-registry.json}
  * once the server has started (called from {@code MinecraftServerMixin}). BTA saves don't record which numeric block id belongs to which block, and mods
  * can assign ids per server, so BlueMap needs this table from the running game. See {@code FORMAT.md}.
  */
 public final class RegistryExport {
 
-	public static final String MOD_ID = "btabluemap-registry-export";
+	public static final String MOD_ID = "bluemap-bta-registry-export";
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	/** Bump when the JSON layout changes incompatibly. */
@@ -50,7 +50,7 @@ public final class RegistryExport {
 	private RegistryExport() {}
 
 	public static void export(MinecraftServer server) {
-		Path file = FabricLoader.getInstance().getConfigDir().resolve("btabluemap").resolve("bta-registry.json");
+		Path file = FabricLoader.getInstance().getConfigDir().resolve("bluemap-bta").resolve("bta-registry.json");
 		try {
 			JsonObject root = new JsonObject();
 			root.addProperty("format", FORMAT_VERSION);
