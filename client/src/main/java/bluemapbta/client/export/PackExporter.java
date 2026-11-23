@@ -58,7 +58,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 3;
+	private static final int FORMAT = 4;
 	public static final String PACK_FILE = "bta-extracted.zip";
 	private static final String INFO_FILE = "bluemap-bta-extract.json";
 	private static final String NAMESPACE = "bluemap-bta";
@@ -162,6 +162,8 @@ public final class PackExporter {
 
 			export.writeColors(key, blockColors);
 			JsonObject props = new JsonObject();
+			// BTA darkens corners next to solid blocks only (Block.solid(); not glass, leaves, slabs, ...)
+			props.addProperty("occluding", block.solid());
 			if (export.randomOffset) props.addProperty("randomOffset", true);
 			if (export.cullsIdentical) props.addProperty("cullingIdentical", true);
 			if (props.size() > 0) blockProperties.add(key, props);
@@ -263,6 +265,8 @@ public final class PackExporter {
 			JsonObject textures = new JsonObject();
 			if (!faces.isEmpty()) textures.addProperty("particle", texturePath(faces.get(0).icon()));
 			modelJson.add("textures", textures);
+			// BTA only shades the corners of a block's faces if its occlusion strength is above 0 (opaque cubes)
+			if (!receivesAmbientOcclusion(block, meta)) modelJson.addProperty("ambientocclusion", false);
 			modelJson.add("quads", quads);
 			String text = GSON.toJson(modelJson);
 			Integer index = modelIndex.get(text);
@@ -349,6 +353,7 @@ public final class PackExporter {
 		if (tint >= 0) blockColors.addProperty(key, hex(tint));
 		JsonObject props = new JsonObject();
 		props.addProperty("fluid", fluidGroup(block));
+		props.addProperty("occluding", block.solid());
 		blockProperties.add(key, props);
 	}
 
@@ -356,6 +361,12 @@ public final class PackExporter {
 	private final Map<Object, String> fluidGroups = new HashMap<>();
 	private String fluidGroup(Block<?> block) {
 		return fluidGroups.computeIfAbsent(block.getMaterial(), material -> block.namespaceId().toString());
+	}
+
+	private boolean receivesAmbientOcclusion(Block<?> block, int meta) {
+		world.clear();
+		world.set(POSITIONS[0][0], POSITIONS[0][1], POSITIONS[0][2], block, meta);
+		return block.getAmbientOcclusionStrength(world, new TilePos(POSITIONS[0][0], POSITIONS[0][1], POSITIONS[0][2])) > 0;
 	}
 
 	/** Renders one block alone (surrounded by air) and returns its faces, relative to the block. */
