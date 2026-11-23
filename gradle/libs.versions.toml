@@ -30,6 +30,11 @@ slf4jApi = "2.0.17"
 # This should match the version used by the current BTA release.
 lwjgl = "3.3.3"
 
+# Must match the version in the BlueMap fork (workspace/bluemap/gradle/libs.versions.toml).
+flowMath = "1.0.3"
+# Same plugin version as the BlueMap fork's CLI build.
+shadow = "9.6.1"
+
 joml = "1.10.8" # Note: BTA uses 1.10.7, patch 8 removes the kotlin stdlib dependency
 jomlPrimitivess = "1.10.0"
 ##########################################################################
@@ -42,6 +47,9 @@ legacyLwjgl = { group = "com.github.Better-than-Adventure", name = "legacy-lwjgl
 slf4jApi = { group = "org.slf4j", name = "slf4j-api", version.ref = "slf4jApi" }
 # https://piston-data.mojang.com/v1/objects/43db9b498cb67058d2e12d394e6507722e71bb45/client.jar
 clientJar = { group = "objects", name = "client", version = "43db9b498cb67058d2e12d394e6507722e71bb45" }
+flowMath = { group = "com.flowpowered", name = "flow-math", version.ref = "flowMath" }
+# Built from source: workspace/bluemap (see settings.gradle.kts).
+bluemapCommon = { group = "de.bluecolored", name = "bluemap-common" }
 joml = { group = "org.joml", name = "joml", version.ref = "joml" }
 joml-primitives = { group = "org.joml", name = "joml-primitives", version.ref = "jomlPrimitivess" }
 lwjgl = { group = "org.lwjgl", name = "lwjgl", version.ref = "lwjgl"}
@@ -55,3 +63,4 @@ btaLwjgl = [ "lwjgl", "lwjgl-glfw", "lwjgl-openal", "lwjgl-opengl", "lwjgl-stb",
 
 [plugins]
 loom = { id = "net.fabricmc.fabric-loom", version.ref = "loom" }
+shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }

@@ -9,5 +9,13 @@ pluginManagement {
 	}
 }
 
+// The BlueMap fork is built from source. It includes the BlueMapAPI and BlueNBT forks itself.
+includeBuild("../bluemap") {
+	dependencySubstitution {
+		substitute(module("de.bluecolored:bluemap-common")).using(project(":common"))
+	}
+}
+
 // Each module is its own Fabric mod; the root project bundles them all into one jar.
+include("engine")
 include("registry-export")

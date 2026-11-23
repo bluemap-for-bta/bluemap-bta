@@ -1,0 +1,13 @@
+{
+	"schemaVersion": 1,
+	"id": "bluemap-bta-engine",
+	"version": "${version}",
+	"name": "BlueMap for BTA: Engine",
+	"description": "The BlueMap engine (rendering, storage, web server), shaded for BTA. Used by the other BlueMap for BTA modules.",
+	"license": "MIT",
+	"environment": "*",
+	"depends": {
+		"fabricloader": ">=${fabricloader}",
+		"java": ">=${java}"
+	}
+}

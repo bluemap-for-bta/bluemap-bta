@@ -3,12 +3,39 @@
 
 plugins {
 	alias(libs.plugins.loom) apply false
+	alias(libs.plugins.shadow) apply false
 }
 
 val btaVersion = libs.versions.bta.get()
 val btaChannel = libs.versions.btaChannel.get()
 val javaVersion = libs.versions.java.get().toInt()
 val modVersion = "${providers.gradleProperty("mod_version").get()}+$btaVersion"
+
+// Packages relocated into bluemapbta.shadow.* in the shipped jar. The engine module bundles these;
+// modules that call the engine relocate their own references with the same list (applyBlueMapRelocations).
+// Not relocated, because BlueMapAPI exposes them to other mods: de.bluecolored.bluemap.api,
+// com.flowpowered.math (nested jar) and com.google.gson (BTA's own copy).
+val blueMapRelocations = mapOf(
+	"de.bluecolored.bluemap" to "bluemap",
+	"de.bluecolored.bluenbt" to "bluenbt",
+	"de.bluecolored.bluecommands" to "bluecommands",
+	"net.kyori" to "adventure",
+	"io.airlift" to "airlift",
+	"com.github.benmanes.caffeine" to "caffeine",
+	"org.checkerframework" to "checkerframework",
+	"com.google.errorprone" to "errorprone",
+	"org.spongepowered.configurate" to "configurate",
+	"com.typesafe.config" to "typesafe.config",
+	"io.leangen.geantyref" to "geantyref",
+	"net.jpountz" to "jpountz"
+)
+extra["applyBlueMapRelocations"] = { task: com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar ->
+	blueMapRelocations.forEach { (from, to) ->
+		task.relocate(from, "bluemapbta.shadow.$to") {
+			if (from == "de.bluecolored.bluemap") exclude("de.bluecolored.bluemap.api.**")
+		}
+	}
+}
 
 allprojects {
 	apply(plugin = "net.fabricmc.fabric-loom")
@@ -32,6 +59,11 @@ allprojects {
 		maven("https://maven.danygames2014.net/signalum") { name = "SignalumMavenMirror1" }
 		maven("https://maven.thesignalumproject.net/infrastructure") { name = "SignalumMavenInfrastructure" }
 		maven("https://maven.thesignalumproject.net/releases") { name = "SignalumMavenReleases" }
+		// BlueCommands (a BlueMap dependency); same repository the BlueMap fork uses.
+		maven("https://repo.bluecolored.de/releases") {
+			name = "BlueColored"
+			content { includeGroupByRegex("de\\.bluecolored.*") }
+		}
 	}
 
 	dependencies {
