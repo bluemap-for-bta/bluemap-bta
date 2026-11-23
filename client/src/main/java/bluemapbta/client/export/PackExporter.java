@@ -1,7 +1,6 @@
 package bluemapbta.client.export;
 
 import bluemapbta.client.BlueMapClient;
-import bluemapbta.client.mixin.ColorizerAccessor;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -9,11 +8,13 @@ import com.google.gson.JsonObject;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.minecraft.client.render.block.color.BlockColor;
+import net.minecraft.client.render.block.color.BlockColorCustom;
 import net.minecraft.client.render.block.color.BlockColorDispatcher;
 import net.minecraft.client.render.block.model.BlockModel;
 import net.minecraft.client.render.block.model.BlockModelDispatcher;
 import net.minecraft.client.render.block.model.BlockModelEmpty;
 import net.minecraft.client.render.block.model.BlockModelFluid;
+import net.minecraft.client.render.colorizer.ColorMap;
 import net.minecraft.client.render.colorizer.Colorizer;
 import net.minecraft.client.render.colorizer.Colorizers;
 import net.minecraft.client.render.texturepack.TexturePack;
@@ -34,8 +35,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -58,7 +57,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 4;
+	private static final int FORMAT = 6;
 	public static final String PACK_FILE = "bta-extracted.zip";
 	private static final String INFO_FILE = "bluemap-bta-extract.json";
 	private static final String NAMESPACE = "bluemap-bta";
@@ -77,6 +76,7 @@ public final class PackExporter {
 	private final BlockModelDispatcher models = BlockModelDispatcher.getInstance();
 	private final BlockColorDispatcher colors = BlockColorDispatcher.getInstance();
 	private final IconIndex icons;
+	private final Set<IconCoordinate> atlasIcons = new HashSet<>(atlas.iconMap.values());
 
 	/** Atlas icons whose colour layer is written as a texture. */
 	private final Set<IconCoordinate> usedIcons = new LinkedHashSet<>();
@@ -85,116 +85,188 @@ public final class PackExporter {
 	private final Map<IconCoordinate, MaskCoverage> maskCoverage = new HashMap<>();
 	private final List<String> warnings = new ArrayList<>();
 
-	private PackExporter() {
+	// Incremental export state (main thread only; see step)
+	private final Path zip;
+	private final String fingerprint;
+	private final int generation = TextureRegistry.reloadGeneration;
+	private final long startTime = System.currentTimeMillis();
+	private final List<Block<?>> blocks;
+	private int blockIndex = 0;
+	private int meta = 0;
+	private BlockExport current;
+	private final Map<String, String> files = new LinkedHashMap<>(); // zip path -> JSON text
+	private final JsonObject blockColors = new JsonObject();
+	private final JsonObject blockProperties = new JsonObject();
+	private final List<String> exportedKeys = new ArrayList<>();
+	private final List<String> skipped = new ArrayList<>();
+	private int modelCount = 0;
+	private boolean writing;
+
+	private PackExporter(Path zip, String fingerprint) {
+		this.zip = zip;
+		this.fingerprint = fingerprint;
 		this.icons = new IconIndex(atlas);
+		this.blocks = new ArrayList<>(Blocks.blockMap.values());
+		this.blocks.sort(Comparator.comparingInt(Block::id));
 	}
 
-	/** Exports the pack unless the existing one is up to date. */
-	public static void run(Path dataFolder) throws IOException {
+	/** Starts an export unless the existing pack is up to date; returns the running export, or null. */
+	public static PackExporter start(Path dataFolder) {
 		Path zip = dataFolder.resolve(PACK_FILE);
 		String fingerprint = fingerprint();
 		if (fingerprint.equals(readFingerprint(zip))) {
 			BlueMapClient.LOGGER.info("BlueMap for BTA: {} is up to date", zip);
-			return;
+			return null;
 		}
-		new PackExporter().export(zip, fingerprint);
+		BlueMapClient.LOGGER.info("BlueMap for BTA: exporting the resource pack in the background ...");
+		return new PackExporter(zip, fingerprint);
 	}
 
-	private void export(Path zip, String fingerprint) throws IOException {
-		long start = System.currentTimeMillis();
-		prepareColorizers();
+	/** True if the game reloaded its textures or models since this export started; it must start over. */
+	public boolean isOutdated() {
+		return TextureRegistry.reloadGeneration != generation;
+	}
 
-		List<Block<?>> blocks = new ArrayList<>(Blocks.blockMap.values());
-		blocks.sort(Comparator.comparingInt(Block::id));
-
-		Map<String, String> files = new LinkedHashMap<>(); // zip path -> JSON text
-		JsonObject blockColors = new JsonObject();
-		JsonObject blockProperties = new JsonObject();
-		int exportedBlocks = 0, modelCount = 0;
-		List<String> skipped = new ArrayList<>();
-
-		for (Block<?> block : blocks) {
-			if (block == Blocks.AIR) continue;
-			String key = block.namespaceId().toString();
-			BlockModel<?> model = models.getDispatch(block);
-			if (model == null || model instanceof BlockModelEmpty) {
-				skipped.add(key); // drawn elsewhere (tile entities); the placeholder pack stays the fallback
-				continue;
+	/**
+	 * Works on the export on the main thread (BTA's block renderers share state with the game's chunk rendering, so
+	 * they can't run elsewhere) for about {@code budgetNanos}, then returns. Returns true once all blocks are done and
+	 * the pack is being written (on a background thread: that part touches no game state).
+	 */
+	public boolean step(long budgetNanos) {
+		if (writing) return true;
+		long deadline = System.nanoTime() + budgetNanos;
+		while (System.nanoTime() < deadline) {
+			if (blockIndex >= blocks.size()) {
+				startWriting();
+				return true;
 			}
+			stepBlock(blocks.get(blockIndex));
+		}
+		return false;
+	}
 
-			if (model instanceof BlockModelFluid) {
-				try {
-					exportFluid(block, model, files, blockColors, blockProperties);
-					exportedBlocks++;
-					modelCount++;
-				} catch (Throwable t) {
-					warnings.add(key + ": " + t);
-				}
-				continue;
-			}
-
-			BlockExport export;
+	/** One unit of work on a block: one metadata value, or the whole block for fluids and skipped blocks. */
+	private void stepBlock(Block<?> block) {
+		String key = block.namespaceId().toString();
+		BlockModel<?> model = models.getDispatch(block);
+		if (block == Blocks.AIR) {
+			nextBlock();
+			return;
+		}
+		if (model == null || model instanceof BlockModelEmpty) {
+			skipped.add(key); // drawn elsewhere (tile entities); the placeholder pack stays the fallback
+			nextBlock();
+			return;
+		}
+		if (model instanceof BlockModelFluid) {
 			try {
-				export = exportBlock(block, model);
+				exportFluid(block, model);
+				exportedKeys.add(key);
+				modelCount++;
 			} catch (Throwable t) {
 				warnings.add(key + ": " + t);
-				continue;
 			}
-
-			NamespaceID id = block.namespaceId();
-			String modelBase = NAMESPACE + ":extracted/" + id.namespace() + "/" + id.value();
-			JsonObject variants = new JsonObject();
-			for (int meta = 0; meta < META_VALUES; meta++) {
-				int index = export.modelIndexByMeta[meta];
-				if (meta > 0 && index == export.modelIndexByMeta[0]) continue;
-				JsonObject variant = new JsonObject();
-				variant.addProperty("model", modelBase + "/" + index);
-				variants.add(meta == 0 ? "" : "meta=" + meta, variant);
-			}
-			JsonObject blockState = new JsonObject();
-			blockState.add("variants", variants);
-			files.put("assets/" + id.namespace() + "/blockstates/" + id.value() + ".json", GSON.toJson(blockState));
-			for (int i = 0; i < export.models.size(); i++) {
-				files.put("assets/" + NAMESPACE + "/models/extracted/" + id.namespace() + "/" + id.value() + "/" + i + ".json",
-						export.models.get(i));
-			}
-			modelCount += export.models.size();
-
-			export.writeColors(key, blockColors);
-			JsonObject props = new JsonObject();
-			// BTA darkens corners next to solid blocks only (Block.solid(); not glass, leaves, slabs, ...)
-			props.addProperty("occluding", block.solid());
-			if (export.randomOffset) props.addProperty("randomOffset", true);
-			if (export.cullsIdentical) props.addProperty("cullingIdentical", true);
-			if (props.size() > 0) blockProperties.add(key, props);
-			exportedBlocks++;
+			nextBlock();
+			return;
 		}
 
+		try {
+			if (current == null) current = new BlockExport(colors.getDispatch(block));
+			exportMeta(current, block, model, meta);
+			if (++meta < META_VALUES) return;
+			current.cullsIdentical = cullsIdentical(block, model);
+			finishBlock(block, current);
+		} catch (Throwable t) {
+			warnings.add(key + ": " + t);
+		}
+		nextBlock();
+	}
+
+	private void nextBlock() {
+		blockIndex++;
+		meta = 0;
+		current = null;
+	}
+
+	private void finishBlock(Block<?> block, BlockExport export) {
+		NamespaceID id = block.namespaceId();
+		String key = id.toString();
+		String modelBase = NAMESPACE + ":extracted/" + id.namespace() + "/" + id.value();
+		JsonObject variants = new JsonObject();
+		for (int meta = 0; meta < META_VALUES; meta++) {
+			int index = export.modelIndexByMeta[meta];
+			if (meta > 0 && index == export.modelIndexByMeta[0]) continue;
+			JsonObject variant = new JsonObject();
+			variant.addProperty("model", modelBase + "/" + index);
+			variants.add(meta == 0 ? "" : "meta=" + meta, variant);
+		}
+		JsonObject blockState = new JsonObject();
+		blockState.add("variants", variants);
+		files.put("assets/" + id.namespace() + "/blockstates/" + id.value() + ".json", GSON.toJson(blockState));
+		for (int i = 0; i < export.models.size(); i++) {
+			files.put("assets/" + NAMESPACE + "/models/extracted/" + id.namespace() + "/" + id.value() + "/" + i + ".json",
+					export.models.get(i));
+		}
+		modelCount += export.models.size();
+
+		export.writeColors(key, blockColors);
+		JsonObject props = new JsonObject();
+		// BTA darkens corners next to solid blocks only (Block.solid(); not glass, leaves, slabs, ...)
+		props.addProperty("occluding", block.solid());
+		if (export.randomOffset) props.addProperty("randomOffset", true);
+		if (export.cullsIdentical) props.addProperty("cullingIdentical", true);
+		blockProperties.add(key, props);
+		exportedKeys.add(key);
+	}
+
+	/** Copies what the pack needs from the game (main thread), then encodes and writes the zip on a background thread. */
+	private void startWriting() {
+		writing = true;
 		JsonObject info = new JsonObject();
 		info.addProperty("format", FORMAT);
 		info.addProperty("fingerprint", fingerprint);
-		info.add("mods", GSON.toJsonTree(modList()));
-		info.addProperty("blocks", exportedBlocks);
+		JsonArray mods = new JsonArray();
+		for (ModContainer mod : FabricLoader.getInstance().getAllMods()) {
+			JsonObject m = new JsonObject();
+			m.addProperty("id", mod.getMetadata().getId());
+			m.addProperty("version", mod.getMetadata().getVersion().getFriendlyString());
+			mods.add(m);
+		}
+		info.add("mods", mods);
 		info.addProperty("models", modelCount);
 		info.addProperty("textures", usedIcons.size());
+		info.add("exportedBlocks", GSON.toJsonTree(exportedKeys));
 		info.add("skippedBlocks", GSON.toJsonTree(skipped));
 		info.add("warnings", GSON.toJsonTree(warnings));
 
-		Files.createDirectories(zip.toAbsolutePath().getParent());
-		Path tmp = zip.resolveSibling(PACK_FILE + ".tmp");
-		try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(tmp))) {
-			putText(out, INFO_FILE, new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(info));
-			for (Map.Entry<String, String> file : files.entrySet()) putText(out, file.getKey(), file.getValue());
-			putText(out, "assets/minecraft/blockColors.json", GSON.toJson(blockColors));
-			putText(out, "assets/minecraft/blockProperties.json", GSON.toJson(blockProperties));
-			writeTextures(out);
-		}
-		Files.move(tmp, zip, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+		Map<String, BufferedImage> images = copyTextures();
+		Map<String, String> texts = new LinkedHashMap<>();
+		texts.put(INFO_FILE, new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(info));
+		texts.putAll(files);
+		texts.put("assets/minecraft/blockColors.json", GSON.toJson(blockColors));
+		texts.put("assets/minecraft/blockProperties.json", GSON.toJson(blockProperties));
+		long renderMillis = System.currentTimeMillis() - startTime;
+		int exported = exportedKeys.size();
 
-		BlueMapClient.LOGGER.info("BlueMap for BTA: exported {} blocks ({} models, {} textures, {} skipped, {} warnings) to {} in {} ms",
-				exportedBlocks, modelCount, usedIcons.size(), skipped.size(), warnings.size(), zip,
-				System.currentTimeMillis() - start);
-		for (String warning : warnings) BlueMapClient.LOGGER.warn("BlueMap for BTA export: {}", warning);
+		Thread writer = new Thread(() -> {
+			try {
+				Files.createDirectories(zip.toAbsolutePath().getParent());
+				Path tmp = zip.resolveSibling(PACK_FILE + ".tmp");
+				try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(tmp))) {
+					for (Map.Entry<String, String> file : texts.entrySet()) putText(out, file.getKey(), file.getValue());
+					for (Map.Entry<String, BufferedImage> image : images.entrySet()) putImage(out, image.getKey(), image.getValue());
+				}
+				Files.move(tmp, zip, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+				BlueMapClient.LOGGER.info("BlueMap for BTA: exported {} blocks ({} models, {} textures, {} skipped, {} warnings) to {} ({} ms rendering, {} ms total)",
+						exported, modelCount, usedIcons.size(), skipped.size(), warnings.size(), zip,
+						renderMillis, System.currentTimeMillis() - startTime);
+				for (String warning : warnings) BlueMapClient.LOGGER.warn("BlueMap for BTA export: {}", warning);
+			} catch (Throwable t) {
+				BlueMapClient.LOGGER.error("BlueMap for BTA: writing the resource pack failed", t);
+			}
+		}, "BlueMap-BTA-PackWriter");
+		writer.setDaemon(false);
+		writer.start();
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------
@@ -204,12 +276,18 @@ public final class PackExporter {
 	private record Face(double[][] corners, IconCoordinate icon, double[][] uvs, int vertexColor, Side side) {}
 
 	private final class BlockExport {
+		final BlockColor blockColor;
+		final Map<String, Integer> modelIndex = new HashMap<>();
 		final List<String> models = new ArrayList<>();
 		final int[] modelIndexByMeta = new int[META_VALUES];
 		/** Tint per metadata value (RGB), or -1 if none. */
 		final int[] tintByMeta = new int[META_VALUES];
 		boolean randomOffset;
 		boolean cullsIdentical;
+
+		BlockExport(BlockColor blockColor) {
+			this.blockColor = blockColor;
+		}
 
 		void writeColors(String key, JsonObject blockColors) {
 			int first = -1;
@@ -230,13 +308,11 @@ public final class PackExporter {
 		}
 	}
 
-	private BlockExport exportBlock(Block<?> block, BlockModel<?> model) {
-		BlockExport export = new BlockExport();
-		BlockColor blockColor = colors.getDispatch(block);
+	private void exportMeta(BlockExport export, Block<?> block, BlockModel<?> model, int meta) {
+		BlockColor blockColor = export.blockColor;
+		Map<String, Integer> modelIndex = export.modelIndex;
 		int light = Blocks.lightEmission[block.id()];
-		Map<String, Integer> modelIndex = new HashMap<>();
-
-		for (int meta = 0; meta < META_VALUES; meta++) {
+		{
 			List<Face> faces = render(block, model, meta, POSITIONS[0], false);
 
 			// BTA shifts some plants by a position-dependent offset. If the other positions give the same faces
@@ -263,7 +339,8 @@ public final class PackExporter {
 
 			JsonObject modelJson = new JsonObject();
 			JsonObject textures = new JsonObject();
-			if (!faces.isEmpty()) textures.addProperty("particle", texturePath(faces.get(0).icon()));
+			IconCoordinate particle = particleTexture(model, meta, faces);
+			if (particle != null) textures.addProperty("particle", texturePath(particle));
 			modelJson.add("textures", textures);
 			// BTA only shades the corners of a block's faces if its occlusion strength is above 0 (opaque cubes)
 			if (!receivesAmbientOcclusion(block, meta)) modelJson.addProperty("ambientocclusion", false);
@@ -277,35 +354,28 @@ public final class PackExporter {
 			}
 			export.modelIndexByMeta[meta] = index;
 		}
-
-		export.cullsIdentical = cullsIdentical(block, model);
-		return export;
 	}
 
 	/**
-	 * BTA loads its tint colormaps (grass, water, one per leaf type, ...) per dimension and season when a world loads;
-	 * at the title screen they are empty and every tint is white. Loads the overworld summer colormaps so tints can
-	 * be read. The game reloads its own when a world loads. Phase 5 replaces the fixed colours with the colormaps.
+	 * Tints of colorizer-based blocks (grass, leaves, water, ...): BTA loads its colormaps per dimension and season
+	 * when a world loads, and the export may run at the title screen or in any world and season. So the summer
+	 * overworld colormap is loaded here (the same file {@code Colorizer.setup} would pick) and sampled at the fake
+	 * world's temperature and humidity; the game's own colorizers are never changed. Phase 5: real colormaps.
 	 */
-	private void prepareColorizers() {
-		for (Field field : Colorizers.class.getFields()) {
-			if (!Modifier.isStatic(field.getModifiers()) || field.getType() != Colorizer.class) continue;
-			try {
-				Colorizer colorizer = (Colorizer) field.get(null);
-				if (colorizer == null) continue;
-				// the same files Colorizer.setup picks for the overworld in summer (setup itself needs a loaded world)
-				for (String file : List.of("overworld_summer", "default")) {
-					String path = "/assets/minecraft/textures/colormap/" + colorizer.name + "/" + file + ".png";
-					TexturePack pack = Colorizers.findTexturePackWithFile(Colorizers.mc, path);
-					if (pack == null) continue;
-					colorizer.update(Colorizers.loadColorData(pack, path));
-					((ColorizerAccessor) colorizer).bluemapbta$setTexturePack(pack);
-					break;
-				}
-			} catch (Throwable t) {
-				warnings.add("colormap " + field.getName() + ": " + t);
+	private final Map<Colorizer, Integer> summerColors = new HashMap<>();
+	private int summerColor(Colorizer colorizer) {
+		return summerColors.computeIfAbsent(colorizer, c -> {
+			for (String file : List.of("overworld_summer", "default")) {
+				String path = "/assets/minecraft/textures/colormap/" + c.name + "/" + file + ".png";
+				TexturePack pack = Colorizers.findTexturePackWithFile(Colorizers.mc, path);
+				if (pack == null) continue;
+				ColorMap map = Colorizers.loadColorData(pack, path);
+				if (map == null) continue;
+				return map.getColor(FakeWorld.TEMPERATURE, FakeWorld.HUMIDITY) & WHITE;
 			}
-		}
+			warnings.add("no colormap for " + c.name);
+			return -1;
+		});
 	}
 
 	/**
@@ -313,8 +383,7 @@ public final class PackExporter {
 	 * the level in the metadata) and hides faces between blocks of the same fluid. The textures are the ones BTA
 	 * draws on the top (still) and sides (flowing) of a lone source block.
 	 */
-	private void exportFluid(Block<?> block, BlockModel<?> model, Map<String, String> files, JsonObject blockColors,
-							 JsonObject blockProperties) {
+	private void exportFluid(Block<?> block, BlockModel<?> model) {
 		List<Face> faces = render(block, model, 0, POSITIONS[0], false);
 		IconCoordinate still = null, flow = null;
 		int tint = -1;
@@ -367,6 +436,18 @@ public final class PackExporter {
 		world.clear();
 		world.set(POSITIONS[0][0], POSITIONS[0][1], POSITIONS[0][2], block, meta);
 		return block.getAmbientOcclusionStrength(world, new TilePos(POSITIONS[0][0], POSITIONS[0][1], POSITIONS[0][2])) > 0;
+	}
+
+	/** BTA's own particle texture for the block (deterministic, unlike the order BTA draws faces in). */
+	private IconCoordinate particleTexture(BlockModel<?> model, int meta, List<Face> faces) {
+		try {
+			IconCoordinate particle = model.getParticleTexture(Side.TOP, meta);
+			if (particle != null && atlasIcons.contains(particle)) {
+				usedIcons.add(particle);
+				return particle;
+			}
+		} catch (RuntimeException ignored) {}
+		return faces.isEmpty() ? null : faces.get(0).icon();
 	}
 
 	/** Renders one block alone (surrounded by air) and returns its faces, relative to the block. */
@@ -494,25 +575,38 @@ public final class PackExporter {
 	}
 
 	/**
-	 * The face's tint (RGB) or -1: the recorded vertex colour (BTA's renderers put the block colour there: grass,
-	 * leaves, water, redstone power); otherwise BTA's block colour, if the block's model colours this side. Biome
-	 * colours are taken in summer plains for now (Phase 5: biome colormaps). Like BTA, the tint only applies where
-	 * the texture's tint mask allows.
+	 * The face's tint (RGB) or -1. Like BTA, a tint only applies where the texture's tint mask allows.
+	 * <ul>
+	 * <li>Colorizer blocks (grass, leaves, water): the summer colour from {@link #summerColor}, on the faces BTA
+	 * colours (a non-white recorded vertex colour, or a colour index for that side). The recorded colour itself isn't
+	 * used: it is whatever season the game's colorizers are in right now, or white at the title screen.</li>
+	 * <li>Other blocks: the recorded vertex colour (e.g. redstone power), else BTA's block colour for that side.</li>
+	 * </ul>
 	 */
 	private int faceTint(Face face, BlockColor blockColor, BlockModel<?> model, int meta) {
 		if (mask(face.icon) == MaskCoverage.NONE) return -1;
 		int vertex = face.vertexColor & WHITE;
+
+		if (blockColor instanceof BlockColorCustom custom) {
+			boolean coloured = vertex != WHITE || colorIndex(face, model, meta) >= 0;
+			return coloured ? summerColor(custom.colorizer) : -1;
+		}
+
 		if (vertex != WHITE) return vertex;
 		if (blockColor == null) return -1;
+		int colorIndex = colorIndex(face, model, meta);
+		if (colorIndex < 0) return -1;
+		TilePos pos = new TilePos(POSITIONS[0][0], POSITIONS[0][1], POSITIONS[0][2]);
+		int color = blockColor.getWorldColor(world, pos, colorIndex) & WHITE;
+		return color == WHITE ? -1 : color;
+	}
 
+	/** The colour index BTA's model gives this side (-1: not coloured); leaves the block alone in the fake world. */
+	private int colorIndex(Face face, BlockModel<?> model, int meta) {
 		TilePos pos = new TilePos(POSITIONS[0][0], POSITIONS[0][1], POSITIONS[0][2]);
 		world.clear();
 		world.set(pos.x(), pos.y(), pos.z(), model.block, meta);
-		int colorIndex = model.particleColorIndex(world, pos, face.side, meta);
-		if (colorIndex < 0) return -1;
-		int color = blockColor.getWorldColor(world, pos, colorIndex) & WHITE;
-		if (color == WHITE) return -1;
-		return color;
+		return model.particleColorIndex(world, pos, face.side, meta);
 	}
 
 	/** Adds the face as one quad, or as an untinted base plus a tinted overlay where the tint mask is partial. */
@@ -621,26 +715,32 @@ public final class PackExporter {
 		return NAMESPACE + ":block/tint_overlay/" + icon.namespaceId.namespace() + "/" + icon.namespaceId.value();
 	}
 
-	private void writeTextures(ZipOutputStream out) throws IOException {
+	/** Copies every used texture (and tint overlay) out of the atlas, so the writer thread doesn't touch it. */
+	private Map<String, BufferedImage> copyTextures() {
+		Map<String, BufferedImage> images = new LinkedHashMap<>();
 		BufferedImage color = atlas.layerImageMap.get("color");
 		BufferedImage mask = atlas.layerImageMap.get("maskColor");
-		if (color == null) throw new IOException("BTA's block atlas has no colour layer");
+		if (color == null) {
+			warnings.add("BTA's block atlas has no colour layer; no textures written");
+			return images;
+		}
 		for (IconCoordinate icon : usedIcons) {
 			NamespaceID id = icon.namespaceId;
-			BufferedImage image = color.getSubimage(icon.iconX, icon.iconY, icon.width, icon.height);
-			putImage(out, "assets/" + id.namespace() + "/textures/" + id.value() + ".png", image);
-
-			if (overlayIcons.contains(icon) && mask != null) {
-				BufferedImage overlay = new BufferedImage(icon.width, icon.height, BufferedImage.TYPE_INT_ARGB);
-				for (int x = 0; x < icon.width; x++) {
-					for (int y = 0; y < icon.height; y++) {
-						if (isMasked(mask.getRGB(icon.iconX + x, icon.iconY + y)))
-							overlay.setRGB(x, y, image.getRGB(x, y));
-					}
+			BufferedImage image = new BufferedImage(icon.width, icon.height, BufferedImage.TYPE_INT_ARGB);
+			BufferedImage overlay = overlayIcons.contains(icon) && mask != null
+					? new BufferedImage(icon.width, icon.height, BufferedImage.TYPE_INT_ARGB) : null;
+			for (int x = 0; x < icon.width; x++) {
+				for (int y = 0; y < icon.height; y++) {
+					int argb = color.getRGB(icon.iconX + x, icon.iconY + y);
+					image.setRGB(x, y, argb);
+					if (overlay != null && isMasked(mask.getRGB(icon.iconX + x, icon.iconY + y))) overlay.setRGB(x, y, argb);
 				}
-				putImage(out, "assets/" + NAMESPACE + "/textures/block/tint_overlay/" + id.namespace() + "/" + id.value() + ".png", overlay);
 			}
+			images.put("assets/" + id.namespace() + "/textures/" + id.value() + ".png", image);
+			if (overlay != null)
+				images.put("assets/" + NAMESPACE + "/textures/block/tint_overlay/" + id.namespace() + "/" + id.value() + ".png", overlay);
 		}
+		return images;
 	}
 
 	/** Finds the atlas icon that contains a UV coordinate. */

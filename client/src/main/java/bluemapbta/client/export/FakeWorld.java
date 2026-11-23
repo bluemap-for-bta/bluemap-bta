@@ -33,6 +33,9 @@ public final class FakeWorld implements WorldSource {
 
 	private final Map<Long, Entry> blocks = new HashMap<>();
 
+	/** Climate of the fake world (also used to sample colormaps). */
+	public static final double TEMPERATURE = 0.5, HUMIDITY = 0.5;
+
 	private static final SeasonManager SEASONS = new SeasonManager(null) {
 		@Override public List<Season> getSeasons() { return List.of(Seasons.OVERWORLD_SUMMER); }
 		@Override public Season getPreviousSeason() { return Seasons.OVERWORLD_SUMMER; }
@@ -95,8 +98,8 @@ public final class FakeWorld implements WorldSource {
 		return e != null && e.block.isSolidRender();
 	}
 
-	@Override public double getBlockTemperature(TilePosc pos) { return 0.5; }
-	@Override public double getBlockHumidity(TilePosc pos) { return 0.5; }
+	@Override public double getBlockTemperature(TilePosc pos) { return TEMPERATURE; }
+	@Override public double getBlockHumidity(TilePosc pos) { return HUMIDITY; }
 	@Override public double getBlockVariety(TilePosc pos) { return 0.5; }
 	@Override public SeasonManager getSeasonManager() { return SEASONS; }
 	@Override public WeatherManager getWeatherManager() { return null; }
