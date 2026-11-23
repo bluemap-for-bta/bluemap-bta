@@ -25,6 +25,7 @@ import net.minecraft.client.render.texturepack.TexturePack;
 import net.minecraft.client.render.texture.stitcher.AtlasStitcher;
 import net.minecraft.client.render.texture.stitcher.IconCoordinate;
 import net.minecraft.client.render.texture.stitcher.TextureRegistry;
+import net.minecraft.client.world.WorldEmpty;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.util.collection.NamespaceID;
@@ -108,6 +109,11 @@ public final class PackExporter {
 	private final List<String> skipped = new ArrayList<>();
 	private int modelCount = 0;
 	private boolean writing;
+	/** Set by the writer thread: the pack is written (or writing it failed). */
+	private volatile boolean written, failed;
+	private Deque<Runnable> copyWork;
+	private int copyWorkTotal;
+	private final Map<String, BufferedImage> images = new LinkedHashMap<>();
 	private final NeighbourShapes shapes = new NeighbourShapes(this);
 
 	private PackExporter(Path zip, String fingerprint) {
@@ -127,6 +133,9 @@ public final class PackExporter {
 			return null;
 		}
 		BlueMapClient.LOGGER.info("BlueMap for BTA: exporting the resource pack in the background ...");
+		// BTA's fire model initialises this on first use, which takes most of a second: do it now, while the game
+		// is still starting, not in the middle of the export
+		Objects.requireNonNull(WorldEmpty.INSTANCE);
 		return new PackExporter(zip, fingerprint);
 	}
 
@@ -144,15 +153,40 @@ public final class PackExporter {
 		if (writing) return true;
 		long deadline = System.nanoTime() + budgetNanos;
 		while (System.nanoTime() < deadline) {
-			if (blockIndex >= blocks.size()) {
-				// second pass: blocks whose look depends on their neighbours (all blocks' models must be known)
-				if (shapes.step()) continue;
-				startWriting();
-				return true;
+			if (blockIndex < blocks.size()) {
+				stepBlock(blocks.get(blockIndex));
+				continue;
 			}
-			stepBlock(blocks.get(blockIndex));
+			// second pass: blocks whose look depends on their neighbours (all blocks' models must be known)
+			if (shapes.step()) continue;
+			// then copy the textures and colour maps out of the game, one at a time
+			if (copyWork == null) copyWork = copyWork();
+			Runnable copy = copyWork.poll();
+			if (copy != null) {
+				copy.run();
+				continue;
+			}
+			startWriting();
+			return true;
 		}
 		return false;
+	}
+
+	/** True once the pack file is written (or writing it failed, see {@link #hasFailed}). */
+	public boolean isWritten() {
+		return written;
+	}
+
+	public boolean hasFailed() {
+		return failed;
+	}
+
+	/** How far the export is (0-100), for the progress display. Weighted by roughly how long each part takes. */
+	public int progressPercent() {
+		if (writing) return 100;
+		double main = (double) blockIndex / Math.max(blocks.size(), 1);
+		double copy = copyWork == null ? 0 : 1 - (double) copyWork.size() / Math.max(copyWorkTotal, 1);
+		return (int) Math.min(99, 20 * main + 75 * (blockIndex < blocks.size() ? 0 : shapes.progress()) + 5 * copy);
 	}
 
 	/** One unit of work on a block: one metadata value, or the whole block for fluids and skipped blocks. */
@@ -258,8 +292,6 @@ public final class PackExporter {
 		info.add("skippedBlocks", GSON.toJsonTree(skipped));
 		info.add("warnings", GSON.toJsonTree(warnings));
 
-		Map<String, BufferedImage> images = copyTextures();
-		images.putAll(copyColormaps());
 		Map<String, String> texts = new LinkedHashMap<>();
 		texts.put(INFO_FILE, new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(info));
 		texts.putAll(files);
@@ -284,7 +316,10 @@ public final class PackExporter {
 						renderMillis, System.currentTimeMillis() - startTime);
 				for (String warning : warnings) BlueMapClient.LOGGER.warn("BlueMap for BTA export: {}", warning);
 			} catch (Throwable t) {
+				failed = true;
 				BlueMapClient.LOGGER.error("BlueMap for BTA: writing the resource pack failed", t);
+			} finally {
+				written = true;
 			}
 		}, "BlueMap-BTA-PackWriter");
 		writer.setDaemon(false);
@@ -294,8 +329,10 @@ public final class PackExporter {
 	// ---------------------------------------------------------------------------------------------------------------
 	// Blocks
 
-	/** A face as BlueMap will render it: corners in model units (0-16), texture UVs in texture units (0-16). */
-	/** {@code tinted}: BTA colours this face with the block's colour (see {@link #renderPrepared}). */
+	/**
+	 * A face as BlueMap will render it: corners in model units (0-16), texture UVs in texture units (0-16).
+	 * {@code tinted}: BTA colours this face with the block's colour (see {@link #renderPrepared}).
+	 */
 	record Face(double[][] corners, IconCoordinate icon, double[][] uvs, int vertexColor, Side side, boolean tinted) {}
 
 	final class BlockExport {
@@ -484,7 +521,7 @@ public final class PackExporter {
 	 * The colour maps of the used colorizers, as BTA finds them (the first texture pack that has the file): one per
 	 * season, dimension and special world type, and the default. BlueMap picks one by the world it renders.
 	 */
-	private Map<String, BufferedImage> copyColormaps() {
+	private void addColormapWork(Deque<Runnable> work) {
 		Set<String> files = new LinkedHashSet<>(List.of("default", "hell", "winter"));
 		for (Dimension dimension : Dimension.getDimensionList().values()) {
 			files.add(dimension.languageKey.replace('.', '_').toLowerCase(Locale.ROOT));
@@ -492,20 +529,29 @@ public final class PackExporter {
 		for (Season season : Seasons.getAllSeasons()) {
 			if (season != Seasons.NULL) files.add(season.getId().replace('.', '_').toLowerCase(Locale.ROOT));
 		}
-		Map<String, BufferedImage> images = new LinkedHashMap<>();
 		for (Colorizer colorizer : usedColorizers) {
 			for (String file : files) {
-				String path = "/assets/minecraft/textures/colormap/" + colorizer.name + "/" + file + ".png";
-				TexturePack pack = Colorizers.findTexturePackWithFile(Colorizers.mc, path);
-				if (pack == null) continue;
-				ColorMap map = Colorizers.loadColorData(pack, path);
-				if (map == null) continue;
-				BufferedImage image = new BufferedImage(256, 256, BufferedImage.TYPE_INT_ARGB);
-				image.setRGB(0, 0, 256, 256, map.buffer, 0, 256);
-				images.put("assets/minecraft/textures/colormap/" + colorizer.name + "/" + file + ".png", image);
+				work.add(() -> {
+					String path = "/assets/minecraft/textures/colormap/" + colorizer.name + "/" + file + ".png";
+					TexturePack pack = Colorizers.findTexturePackWithFile(Colorizers.mc, path);
+					if (pack == null) return;
+					ColorMap map = Colorizers.loadColorData(pack, path);
+					if (map == null) return;
+					BufferedImage image = new BufferedImage(256, 256, BufferedImage.TYPE_INT_ARGB);
+					image.setRGB(0, 0, 256, 256, map.buffer, 0, 256);
+					images.put("assets/minecraft/textures/colormap/" + colorizer.name + "/" + file + ".png", image);
+				});
 			}
 		}
-		return images;
+	}
+
+	/** The copy steps (each small): every used texture and tint overlay, then the colour maps. */
+	private Deque<Runnable> copyWork() {
+		Deque<Runnable> work = new ArrayDeque<>();
+		addTextureWork(work);
+		addColormapWork(work);
+		copyWorkTotal = work.size();
+		return work;
 	}
 
 	/**
@@ -877,15 +923,14 @@ public final class PackExporter {
 	}
 
 	/** Copies every used texture (and tint overlay) out of the atlas, so the writer thread doesn't touch it. */
-	private Map<String, BufferedImage> copyTextures() {
-		Map<String, BufferedImage> images = new LinkedHashMap<>();
+	private void addTextureWork(Deque<Runnable> work) {
 		BufferedImage color = atlas.layerImageMap.get("color");
 		BufferedImage mask = atlas.layerImageMap.get("maskColor");
 		if (color == null) {
 			warnings.add("BTA's block atlas has no colour layer; no textures written");
-			return images;
+			return;
 		}
-		for (IconCoordinate icon : usedIcons) {
+		for (IconCoordinate icon : usedIcons) work.add(() -> {
 			NamespaceID id = icon.namespaceId;
 			BufferedImage image = new BufferedImage(icon.width, icon.height, BufferedImage.TYPE_INT_ARGB);
 			BufferedImage overlay = overlayIcons.contains(icon) && mask != null
@@ -900,8 +945,7 @@ public final class PackExporter {
 			images.put("assets/" + id.namespace() + "/textures/" + id.value() + ".png", image);
 			if (overlay != null)
 				images.put("assets/" + NAMESPACE + "/textures/block/tint_overlay/" + id.namespace() + "/" + id.value() + ".png", overlay);
-		}
-		return images;
+		});
 	}
 
 	/** Finds the atlas icon that contains a UV coordinate. */

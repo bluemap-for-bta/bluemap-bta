@@ -8,14 +8,15 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Halplibe has no client tick event. The pack export runs in small slices on the main thread every tick.
+ * Halplibe has no per-frame event. At the end of each frame (where BTA draws its own resource download progress),
+ * the pack export does a small slice of work and its progress is drawn.
  */
 @Mixin(value = Minecraft.class, remap = false)
 public abstract class MinecraftMixin {
 
-	@Inject(method = "runTick", at = @At("TAIL"))
-	private void bluemapbta$afterRunTick(CallbackInfo ci) {
-		BlueMapClient.onClientTick((Minecraft) (Object) this);
+	@Inject(method = "run", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;screenshotListener()V"))
+	private void bluemapbta$endOfFrame(CallbackInfo ci) {
+		BlueMapClient.onFrame((Minecraft) (Object) this);
 	}
 
 }

@@ -18,11 +18,14 @@ public final class BlueMapClient implements ClientModInitializer {
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	/**
-	 * Time the pack export may use per game tick (20 per second). At the title screen nothing else needs the main
-	 * thread, so the export may take half of each tick; in a world it stays small enough not to be noticed.
+	 * Time the pack export may use per frame. Small enough not to be noticed: at the title screen nothing else needs
+	 * the main thread, in a world the game does. Taking longer is fine; making the game stutter isn't.
 	 */
-	private static final long BUDGET_TITLE_SCREEN = TimeUnit.MILLISECONDS.toNanos(25);
-	private static final long BUDGET_IN_WORLD = TimeUnit.MILLISECONDS.toNanos(3);
+	private static final long BUDGET_TITLE_SCREEN = TimeUnit.MILLISECONDS.toNanos(6);
+	private static final long BUDGET_IN_WORLD = TimeUnit.MILLISECONDS.toNanos(2);
+	/** How long the "ready" or "failed" line stays on screen. */
+	private static final long DONE_MESSAGE_MILLIS = 5000, FAILED_MESSAGE_MILLIS = 15000;
+	private static final String FAILED_MESSAGE = "BlueMap: preparing map resources failed (see the log)";
 
 	private static PackExporter export;
 	private static boolean started;
@@ -46,23 +49,49 @@ public final class BlueMapClient implements ClientModInitializer {
 		} catch (Throwable t) {
 			export = null;
 			LOGGER.error("BlueMap for BTA: exporting the resource pack failed", t);
+			showStatus(FAILED_MESSAGE, FAILED_MESSAGE_MILLIS);
 		}
 	}
 
-	/** Called on the main thread after every game tick. */
-	public static void onClientTick(Minecraft mc) {
-		if (!started || export == null) return;
-		try {
-			if (export.isOutdated()) {
-				LOGGER.info("BlueMap for BTA: textures were reloaded, restarting the export");
-				startExport();
-				if (export == null) return;
+	/** Called on the main thread at the end of every frame: works on the export and shows its progress. */
+	public static void onFrame(Minecraft mc) {
+		if (!started) return;
+		if (export != null) {
+			try {
+				if (export.isOutdated()) {
+					LOGGER.info("BlueMap for BTA: textures were reloaded, restarting the export");
+					startExport();
+				}
+				if (export != null) export.step(mc.currentWorld == null ? BUDGET_TITLE_SCREEN : BUDGET_IN_WORLD);
+				if (export != null && export.isWritten()) {
+					boolean failed = export.hasFailed();
+					export = null;
+					if (failed) showStatus(FAILED_MESSAGE, FAILED_MESSAGE_MILLIS);
+					else showStatus("BlueMap: map resources ready", DONE_MESSAGE_MILLIS);
+				}
+			} catch (Throwable t) {
+				export = null;
+				LOGGER.error("BlueMap for BTA: exporting the resource pack failed", t);
+				showStatus(FAILED_MESSAGE, FAILED_MESSAGE_MILLIS);
 			}
-			if (export.step(mc.currentWorld == null ? BUDGET_TITLE_SCREEN : BUDGET_IN_WORLD)) export = null;
-		} catch (Throwable t) {
-			export = null;
-			LOGGER.error("BlueMap for BTA: exporting the resource pack failed", t);
 		}
+		try {
+			ExportStatus.draw(mc, export != null ? "BlueMap: preparing map resources... " + export.progressPercent() + "%" : status());
+		} catch (Throwable t) {
+			// never break the game's rendering over a status line
+		}
+	}
+
+	private static String statusText;
+	private static long statusUntil;
+
+	private static void showStatus(String text, long millis) {
+		statusText = text;
+		statusUntil = System.currentTimeMillis() + millis;
+	}
+
+	private static String status() {
+		return statusText != null && System.currentTimeMillis() < statusUntil ? statusText : null;
 	}
 
 }

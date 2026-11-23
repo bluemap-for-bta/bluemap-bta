@@ -92,6 +92,12 @@ final class NeighbourShapes {
 		return true;
 	}
 
+	/** How far the second pass is (0-1), for the progress display. */
+	double progress() {
+		if (dependents.isEmpty() || current >= dependents.size()) return 1;
+		return (current + dependents.get(current).progress()) / dependents.size();
+	}
+
 	/** Does one small unit of the second pass; false once everything is done. */
 	boolean step() {
 		if (current >= dependents.size()) return false;
@@ -168,6 +174,12 @@ final class NeighbourShapes {
 			this.reps = reps;
 		}
 
+		/** Roughly how far this block is (0-1): grouping takes nearly all the time. */
+		double progress() {
+			if (candidates == null || position >= positions.size()) return 1;
+			return (position + Math.max(candidate, 0) / (double) candidates.size()) / positions.size();
+		}
+
 		/** One unit of work; true when the block is done. */
 		boolean step() {
 			if (position < positions.size()) {
@@ -189,18 +201,34 @@ final class NeighbourShapes {
 			return true;
 		}
 
+		// the signature being built: one representative meta per step, so a block with many looks (e.g. conduit, 44)
+		// doesn't render them all in one go
+		long partial = 17;
+		int partRep;
+		boolean partFailed;
+
 		private void stepGrouping() {
 			List<Integer> p = positions.get(position);
-			if (candidate < 0) {
+			if (candidate < 0 && partRep == 0) {
 				signatures = new HashMap<>();
-				signatures.put(signature(p, null), 0); // empty neighbour: group 0
 				groupOf.add(new int[candidates.size()]);
 				groupReps.add(new ArrayList<>(Collections.singletonList(null)));
+			}
+			Candidate c = candidate < 0 ? null : candidates.get(candidate);
+			long hash = renderHash(p, c, reps[partRep]);
+			if (hash == FAILED) partFailed = true;
+			else partial = mix(partial, hash);
+			if (++partRep < reps.length) return;
+
+			long signature = partFailed ? FAILED : partial == FAILED ? FAILED + 1 : partial;
+			partial = 17;
+			partRep = 0;
+			partFailed = false;
+			if (c == null) {
+				signatures.put(signature, 0); // empty neighbour: group 0
 				candidate = 0;
 				return;
 			}
-			Candidate c = candidates.get(candidate);
-			long signature = signature(p, c);
 			Integer group = signature == FAILED ? Integer.valueOf(0) : signatures.get(signature);
 			List<Candidate> reps = groupReps.get(position);
 			if (group == null) {
@@ -334,15 +362,14 @@ final class NeighbourShapes {
 		}
 
 		/**
-		 * A fingerprint of what the block looks like (for every representative meta) with candidate {@code c} at
+		 * A fingerprint of what the block looks like at {@code meta} with candidate {@code c} (null: nothing) at
 		 * {@code p}: positions and texture coordinates of its faces, in any order, except faces on its side towards
 		 * {@code p}. {@link #FAILED} if rendering fails.
 		 */
-		private long signature(List<Integer> p, Candidate c) {
-			long out = 17;
+		private long renderHash(List<Integer> p, Candidate c, int meta) {
 			FakeWorld world = exporter.world;
 			RecordingTessellator tess = exporter.tess;
-			for (int meta : reps) {
+			{
 				world.clear();
 				world.set(AT[0], AT[1], AT[2], block, meta);
 				if (c != null) world.set(AT[0] + p.get(0), AT[1] + p.get(1), AT[2] + p.get(2), c.block, c.meta);
@@ -369,9 +396,9 @@ final class NeighbourShapes {
 					faces += h;
 					count++;
 				}
-				out = mix(mix(out, faces), count);
+				long out = mix(mix(17, faces), count);
+				return out == FAILED ? FAILED + 1 : out;
 			}
-			return out == FAILED ? FAILED + 1 : out;
 		}
 	}
 
