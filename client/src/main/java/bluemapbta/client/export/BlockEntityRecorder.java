@@ -1,0 +1,190 @@
+package bluemapbta.client.export;
+
+import net.minecraft.client.render.renderer.GLRenderer;
+import net.minecraft.client.render.renderer.State;
+import net.minecraft.client.render.texture.Texture;
+import net.minecraft.client.render.texture.stitcher.AtlasStitcher;
+import net.minecraft.client.render.texture.stitcher.TextureRegistry;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Records what a tile entity renderer draws instead of letting it reach OpenGL. BTA's tile entity renderers draw
+ * through two paths: Dragonfly entity models ({@code StaticEntityModelMojang.render}, compiled to GPU buffers with
+ * bone transforms applied in the shader) and the shared shader tessellator ({@code TessellatorShader.draw}). The
+ * mixins on both hand the geometry here, transformed by the current model matrix, along with the texture bound at
+ * the time. While {@link #isActive()} is false everything draws as usual.
+ */
+public final class BlockEntityRecorder {
+
+	/** One recorded quad: 4 corners (x, y, z), their texture coordinates (u, v, 0-1 of the texture), colour. */
+	public record Quad(String texture, int glTexture, float[] xyz, float[] uv, int argb, boolean cull,
+					   boolean blend, String source) {}
+
+	private static boolean active;
+	private static int boundId = -1;
+	private static String boundName = "none";
+	private static final Map<Texture, String> names = new IdentityHashMap<>();
+	private static final List<Quad> quads = new ArrayList<>();
+	private static final List<String> notes = new ArrayList<>();
+
+	private BlockEntityRecorder() {}
+
+	public static boolean isActive() {
+		return active;
+	}
+
+	public static void start() {
+		active = true;
+		boundId = -1;
+		boundName = "none";
+		quads.clear();
+		notes.clear();
+	}
+
+	public static List<Quad> stop() {
+		active = false;
+		return new ArrayList<>(quads);
+	}
+
+	public static List<String> notes() {
+		return notes;
+	}
+
+	public static void note(String note) {
+		if (!notes.contains(note)) notes.add(note);
+	}
+
+	/** {@code Texture.bind()}. */
+	public static void bound(Texture texture) {
+		if (!active) return;
+		boundId = texture.id();
+		boundName = nameOf(texture);
+	}
+
+	/** {@code TextureManager.bindTexture(int)}: a raw OpenGL texture (e.g. a flag's generated pattern). */
+	public static void bound(int glTexture) {
+		if (!active) return;
+		boundId = glTexture;
+		boundName = "gl:" + glTexture;
+	}
+
+	/** {@code TextureManager.loadTexture(path)}: remembers which file a texture came from. */
+	public static void named(String path, Texture texture) {
+		if (texture != null) names.put(texture, path);
+	}
+
+	public static String nameOf(Texture texture) {
+		if (texture == null) return "none";
+		String name = names.get(texture);
+		if (name != null) return name;
+		for (Map.Entry<String, AtlasStitcher> atlas : TextureRegistry.stitcherMap.entrySet()) {
+			if (atlas.getValue().colorTexture == texture) return "atlas:" + atlas.getKey();
+		}
+		return "gl:" + texture.id();
+	}
+
+	/**
+	 * Adds triangles as drawn by BTA's quad emulation (each quad as v0 v1 v2 v0 v2 v3). {@code xyz} are already in
+	 * model space; the current model matrix is applied here. {@code argb} per vertex, multiplied by the GL colour.
+	 */
+	public static void addTriangles(float[] xyz, float[] uv, int[] argb, int vertexCount, String source) {
+		if (vertexCount % 6 != 0) note(source + ": " + vertexCount + " vertices, not whole quads");
+		Matrix4f model = GLRenderer.modelM4f();
+		if (!new Matrix4f(GLRenderer.textureM4f()).equals(new Matrix4f(), 1e-6f)) note(source + ": texture matrix not identity");
+		int glColor = GLRenderer.getColor();
+		boolean cull = GLRenderer.isStateEnabled(State.CULL_FACE);
+		boolean blend = GLRenderer.isStateEnabled(State.BLEND);
+		Vector3f p = new Vector3f();
+		int[] order = {0, 1, 2, 5};
+		for (int q = 0; q + 5 < vertexCount; q += 6) {
+			float[] corners = new float[12];
+			float[] uvs = new float[8];
+			for (int c = 0; c < 4; c++) {
+				int v = q + order[c];
+				model.transformPosition(xyz[v * 3], xyz[v * 3 + 1], xyz[v * 3 + 2], p);
+				corners[c * 3] = p.x;
+				corners[c * 3 + 1] = p.y;
+				corners[c * 3 + 2] = p.z;
+				uvs[c * 2] = uv[v * 2];
+				uvs[c * 2 + 1] = uv[v * 2 + 1];
+			}
+			quads.add(new Quad(boundName, boundId, corners, uvs, multiply(argb[q], glColor), cull, blend, source));
+		}
+	}
+
+	/** Font glyphs recorded into GPU buffers, by buffer: BTA caches sign text meshes, so they're kept from creation. */
+	private static final Map<Object, byte[]> glyphData = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+	public static void fontBufferCreated(Object buffer, java.nio.ByteBuffer data) {
+		byte[] bytes = new byte[data.limit()];
+		data.get(0, bytes);
+		glyphData.put(buffer, bytes);
+	}
+
+	public static boolean fontBufferRendered(Object buffer, int[] ranges) {
+		byte[] data = glyphData.get(buffer);
+		if (data == null) {
+			note("font: text mesh made before recording started");
+			return false;
+		}
+		addGlyphs(java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.nativeOrder()), ranges);
+		return true;
+	}
+
+	/**
+	 * Adds font glyphs (instanced in BTA: 17 bytes per glyph, x/y float, width/height byte, RGBA, u/v byte, style
+	 * byte; {@code ranges} = texture, first glyph, glyph count triples), with the font shader's corner and UV math
+	 * (only the glyph itself: no bold, outline, shadow, underline or italic slant, which the font shader adds).
+	 */
+	public static void addGlyphs(java.nio.ByteBuffer data, int[] ranges) {
+		int count = 0;
+		for (int r = 0; r + 2 < ranges.length; r += 3) count += ranges[r + 2];
+		int saveId = boundId;
+		String saveName = boundName;
+		for (int r = 0; r + 2 < ranges.length; r += 3) {
+			int n = ranges[r + 2];
+			float[] xyz = new float[n * 18];
+			float[] uv = new float[n * 12];
+			int[] argb = new int[n * 6];
+			for (int g = 0; g < n; g++) {
+				int at = (ranges[r + 1] + g) * 17;
+				float x = data.getFloat(at), y = data.getFloat(at + 4);
+				int w = data.get(at + 8) & 0xFF, h = data.get(at + 9) & 0xFF;
+				int cr = data.get(at + 10) & 0xFF, cg = data.get(at + 11) & 0xFF, cb = data.get(at + 12) & 0xFF, ca = data.get(at + 13) & 0xFF;
+				int u = data.get(at + 14) & 0xFF, v = data.get(at + 15) & 0xFF;
+				// corners in the order of BTA's triangle strip (0,1) (1,1) (0,0) (1,0), so the face points the same way
+				float[][] mesh = {{0, 1}, {1, 1}, {1, 0}, {0, 1}, {1, 0}, {0, 0}};
+				for (int c = 0; c < 6; c++) {
+					int i = g * 6 + c;
+					// the shader's quad is twice the glyph (room for bold/outline/shadow); the glyph is its first half
+					xyz[i * 3] = x + w / 2f * mesh[c][0];
+					xyz[i * 3 + 1] = y + h / 2f * mesh[c][1];
+					uv[i * 2] = (u + mesh[c][0] * w) / 256f;
+					uv[i * 2 + 1] = (v + mesh[c][1] * h) / 256f;
+					argb[i] = ca << 24 | cr << 16 | cg << 8 | cb;
+				}
+			}
+			boundId = ranges[r];
+			boundName = "font:" + ranges[r];
+			addTriangles(xyz, uv, argb, n * 6, "font");
+		}
+		boundId = saveId;
+		boundName = saveName;
+	}
+
+	private static int multiply(int a, int b) {
+		int out = 0;
+		for (int shift = 0; shift < 32; shift += 8) {
+			int x = (a >>> shift) & 0xFF, y = (b >>> shift) & 0xFF;
+			out |= ((x * y + 127) / 255) << shift;
+		}
+		return out;
+	}
+
+}

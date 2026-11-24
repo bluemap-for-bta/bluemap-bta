@@ -7,6 +7,12 @@
 		"defaultRequire": 1
 	},
 	"client": [
-		"MinecraftMixin"
+		"MinecraftMixin",
+		"StaticEntityModelMojangMixin",
+		"TessellatorShaderMixin",
+		"TextureMixin",
+		"TextureManagerMixin",
+		"TessellatorFontMixin",
+		"FontRenderBufferMixin"
 	]
 }
