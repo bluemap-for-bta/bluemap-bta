@@ -24,10 +24,14 @@ public final class BlueMapClient implements ClientModInitializer {
 	private static final long BUDGET_TITLE_SCREEN = TimeUnit.MILLISECONDS.toNanos(6);
 	private static final long BUDGET_IN_WORLD = TimeUnit.MILLISECONDS.toNanos(2);
 	/**
-	 * At the title screen the export takes the frame time the game doesn't need: while frames keep coming at 60 per
-	 * second or faster, its slice grows (up to this), as soon as one is slower it shrinks (back to the minimum above).
+	 * At the title screen the export takes the frame time the game doesn't need: while frames come no slower than the
+	 * game's own pace (the fastest recent frame, e.g. 33 ms under a 30 fps menu limit, whose sleep the export can use)
+	 * or at 60 per second or faster, its slice grows (up to this); as soon as one is slower it shrinks (back to the
+	 * minimum above).
 	 */
-	private static final long BUDGET_TITLE_SCREEN_MAX = TimeUnit.MILLISECONDS.toNanos(12);
+	private static final long BUDGET_TITLE_SCREEN_MAX = TimeUnit.MILLISECONDS.toNanos(20);
+	/** The fastest recent frame, rising slowly (1% per frame) so it follows a changed frame limit. */
+	private static double fastestFrame = Double.MAX_VALUE;
 	private static final long TARGET_FRAME = TimeUnit.MICROSECONDS.toNanos(16_700);
 	private static final long BUDGET_STEP_UP = TimeUnit.MICROSECONDS.toNanos(500), BUDGET_STEP_DOWN = TimeUnit.MILLISECONDS.toNanos(1);
 	private static long titleBudget = BUDGET_TITLE_SCREEN;
@@ -38,8 +42,9 @@ public final class BlueMapClient implements ClientModInitializer {
 		long now = System.nanoTime();
 		long frame = lastFrame == 0 ? TARGET_FRAME : now - lastFrame;
 		lastFrame = now;
+		fastestFrame = Math.min(fastestFrame * 1.01, frame);
 		if (mc.currentWorld != null) return BUDGET_IN_WORLD;
-		if (frame <= TARGET_FRAME) titleBudget = Math.min(BUDGET_TITLE_SCREEN_MAX, titleBudget + BUDGET_STEP_UP);
+		if (frame <= Math.max(TARGET_FRAME, fastestFrame * 1.05)) titleBudget = Math.min(BUDGET_TITLE_SCREEN_MAX, titleBudget + BUDGET_STEP_UP);
 		else titleBudget = Math.max(BUDGET_TITLE_SCREEN, titleBudget - BUDGET_STEP_DOWN);
 		return titleBudget;
 	}
