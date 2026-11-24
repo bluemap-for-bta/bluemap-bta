@@ -67,7 +67,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 24;
+	private static final int FORMAT = 26;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -404,6 +404,8 @@ public final class PackExporter {
 			font.add("pages", pages);
 			font.add("chatColors", BlockEntityLooks.chatColors());
 			font.addProperty("outlinePage", BlockEntityLooks.FONT_OUTLINE_KEY);
+			font.addProperty("white", WHITE_TEXTURE); // underlines and strikethroughs
+			addWhiteTexture();
 			font.add("chars", fontChars);
 			texts.put("assets/minecraft/btaFont.json", GSON.toJson(font));
 		}
@@ -802,11 +804,14 @@ public final class PackExporter {
 		rule.addProperty("switchDefault", "0"); // BTA reads a missing Flip as false
 		rule.add("surfaces", export.pixelSurfaces);
 		attachmentRules.computeIfAbsent(key, k -> new JsonArray()).add(rule);
-		if (!images.containsKey("assets/" + NAMESPACE + "/textures/block/te/white.png")) {
-			BufferedImage white = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
-			for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) white.setRGB(x, y, 0xFFFFFFFF);
-			images.put("assets/" + NAMESPACE + "/textures/block/te/white.png", white);
-		}
+		addWhiteTexture();
+	}
+
+	private void addWhiteTexture() {
+		if (images.containsKey("assets/" + NAMESPACE + "/textures/block/te/white.png")) return;
+		BufferedImage white = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+		for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) white.setRGB(x, y, 0xFFFFFFFF);
+		images.put("assets/" + NAMESPACE + "/textures/block/te/white.png", white);
 	}
 
 	private void addTextRule(String key, BlockExport export) {

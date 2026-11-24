@@ -696,9 +696,10 @@ final class BlockEntityLooks {
 				uv = atlasToIcon(q);
 				if (uv == null) continue;
 			}
-			if ((q.argb() & 0xFFFFFF) != 0xFFFFFF) warn(key + ": tile entity colour " + Integer.toHexString(q.argb()) + " not exported");
-			out.add(quad(q.xyz(), uv, texture, false));
-			if (!q.cull()) out.add(quad(q.xyz(), uv, texture, true));
+			// a colour BTA draws the quad with (redstone dust, dyed items, ...): the quad's own colour on the map
+			String color = (q.argb() & 0xFFFFFF) == 0xFFFFFF ? null : String.format("#%06x", q.argb() & 0xFFFFFF);
+			out.add(quad(q.xyz(), uv, texture, false, color));
+			if (!q.cull()) out.add(quad(q.xyz(), uv, texture, true, color));
 		}
 		return out;
 	}
@@ -751,7 +752,7 @@ final class BlockEntityLooks {
 		return Float.NaN;
 	}
 
-	private static JsonObject quad(float[] xyz, float[] uv, String texture, boolean reversed) {
+	private static JsonObject quad(float[] xyz, float[] uv, String texture, boolean reversed, String color) {
 		JsonArray vertices = new JsonArray();
 		for (int i = 0; i < 4; i++) {
 			int c = reversed ? 3 - i : i;
@@ -764,6 +765,7 @@ final class BlockEntityLooks {
 		JsonObject quad = new JsonObject();
 		quad.add("vertices", vertices);
 		quad.addProperty("texture", texture);
+		if (color != null) quad.addProperty("color", color);
 		return quad;
 	}
 
