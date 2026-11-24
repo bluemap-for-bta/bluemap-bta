@@ -388,6 +388,8 @@ final class BlockEntityLooks {
 	/** Font pages (GL texture id -> index) and their pack texture keys. */
 	private final Map<Integer, Integer> fontPages = new LinkedHashMap<>();
 	final List<String> fontPageKeys = new ArrayList<>();
+	private final List<BufferedImage> fontPageImages = new ArrayList<>();
+	static final String FONT_OUTLINE_KEY = PackExporter.NAMESPACE + ":block/te/font/outline";
 
 	/**
 	 * One character of BTA's default font: {@code [advance]} or {@code [advance, x0, x1, y0, y1, u0, u1, v0, v1, page]}:
@@ -433,9 +435,81 @@ final class BlockEntityLooks {
 			BufferedImage image = readTexture(id);
 			String path = "font/" + index;
 			fontPageKeys.add(PackExporter.NAMESPACE + ":block/te/" + path);
+			fontPageImages.add(image);
 			if (image != null) images.put("assets/" + PackExporter.NAMESPACE + "/textures/block/te/" + path + ".png", image);
 			return index;
 		});
+	}
+
+	/**
+	 * Outlines for every glyph in {@code chars} (BTA's font shader: a glyph's pixels grown by 2 texels in each
+	 * direction, a 5x5 square, drawn behind it in a quarter of its colour): baked into one texture
+	 * ({@link #FONT_OUTLINE_KEY}), each glyph's own outline in its own slot, so neighbouring glyphs on a font page don't
+	 * bleed in. Appends {@code [x0, x1, y0, y1, u0, u1, v0, v1]} of the outline quad (1 font unit = 2 texels larger on
+	 * each side) to each glyph entry.
+	 */
+	List<Runnable> fontOutlineWork(JsonObject chars) {
+		List<Map.Entry<String, com.google.gson.JsonElement>> glyphs = new ArrayList<>();
+		int slotW = 0, slotH = 0;
+		for (var e : chars.entrySet()) {
+			JsonArray g = e.getValue().getAsJsonArray();
+			if (g.size() < 10) continue;
+			BufferedImage page = fontPageImages.get(g.get(9).getAsInt());
+			if (page == null) continue;
+			int w = Math.abs(texel(g.get(6), page.getWidth()) - texel(g.get(5), page.getWidth()));
+			int h = Math.abs(texel(g.get(8), page.getHeight()) - texel(g.get(7), page.getHeight()));
+			slotW = Math.max(slotW, w + 4);
+			slotH = Math.max(slotH, h + 4);
+			glyphs.add(e);
+		}
+		if (glyphs.isEmpty()) return List.of();
+		int columns = 64, rows = (glyphs.size() + columns - 1) / columns;
+		BufferedImage atlas = new BufferedImage(columns * slotW, rows * slotH, BufferedImage.TYPE_INT_ARGB);
+		List<Runnable> work = new ArrayList<>();
+		int fw = slotW, fh = slotH;
+		for (int from = 0; from < glyphs.size(); from += 64) {
+			int start = from;
+			work.add(() -> outlines(glyphs, start, Math.min(start + 64, glyphs.size()), atlas, fw, fh, columns));
+		}
+		work.add(() -> images.put("assets/" + PackExporter.NAMESPACE + "/textures/block/te/font/outline.png", atlas));
+		return work;
+	}
+
+	private void outlines(List<Map.Entry<String, com.google.gson.JsonElement>> glyphs, int from, int to, BufferedImage atlas,
+						  int slotW, int slotH, int columns) {
+		for (int i = from; i < to; i++) {
+			JsonArray g = glyphs.get(i).getValue().getAsJsonArray();
+			BufferedImage page = fontPageImages.get(g.get(9).getAsInt());
+			int tx0 = texel(g.get(5), page.getWidth()), tx1 = texel(g.get(6), page.getWidth());
+			int ty0 = texel(g.get(7), page.getHeight()), ty1 = texel(g.get(8), page.getHeight());
+			int x0 = Math.min(tx0, tx1), y0 = Math.min(ty0, ty1), w = Math.abs(tx1 - tx0), h = Math.abs(ty1 - ty0);
+			int sx = (i % columns) * slotW, sy = (i / columns) * slotH;
+			for (int y = -2; y < h + 2; y++) {
+				for (int x = -2; x < w + 2; x++) {
+					boolean near = false;
+					for (int dy = -2; dy <= 2 && !near; dy++) {
+						for (int dx = -2; dx <= 2 && !near; dx++) {
+							int gx = x + dx, gy = y + dy;
+							if (gx < 0 || gy < 0 || gx >= w || gy >= h) continue;
+							near = (page.getRGB(x0 + gx, y0 + gy) >>> 24) > 25; // the shader's alpha > 0.1
+						}
+					}
+					if (near) atlas.setRGB(sx + x + 2, sy + y + 2, 0xFFFFFFFF);
+				}
+			}
+			double aw = atlas.getWidth(), ah = atlas.getHeight();
+			// mesh corner 0 is the low texel edge unless the glyph's texture coordinates run backwards
+			boolean uBack = tx1 < tx0, vBack = ty1 < ty0;
+			double ou0 = sx / aw * 16, ou1 = (sx + w + 4) / aw * 16, ov0 = sy / ah * 16, ov1 = (sy + h + 4) / ah * 16;
+			g.add(round(g.get(1).getAsDouble() - 1)); g.add(round(g.get(2).getAsDouble() + 1));
+			g.add(round(g.get(3).getAsDouble() - 1)); g.add(round(g.get(4).getAsDouble() + 1));
+			g.add(round(uBack ? ou1 : ou0)); g.add(round(uBack ? ou0 : ou1));
+			g.add(round(vBack ? ov1 : ov0)); g.add(round(vBack ? ov0 : ov1));
+		}
+	}
+
+	private static int texel(com.google.gson.JsonElement uv16, int size) {
+		return (int) Math.round(uv16.getAsDouble() / 16 * size);
 	}
 
 	/** BTA's chat colours (for colour codes in text), as hex. */

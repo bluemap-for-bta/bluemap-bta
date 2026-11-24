@@ -67,7 +67,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 23;
+	private static final int FORMAT = 24;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -403,6 +403,7 @@ public final class PackExporter {
 			for (String page : blockEntityLooks.fontPageKeys) pages.add(page);
 			font.add("pages", pages);
 			font.add("chatColors", BlockEntityLooks.chatColors());
+			font.addProperty("outlinePage", BlockEntityLooks.FONT_OUTLINE_KEY);
 			font.add("chars", fontChars);
 			texts.put("assets/minecraft/btaFont.json", GSON.toJson(font));
 		}
@@ -726,6 +727,7 @@ public final class PackExporter {
 				}
 			});
 		}
+		fontWork.add(() -> fontWork.addAll(blockEntityLooks.fontOutlineWork(fontChars))); // after all characters
 	}
 
 	/**
@@ -845,6 +847,8 @@ public final class PackExporter {
 		rule.add("lines", lineKeys);
 		rule.addProperty("colorPath", text.colorKey());
 		rule.addProperty("glowPath", text.glowKey());
+		// glowing sign text gets an outline with the Fancy text outline setting (the exporting player's choice)
+		rule.addProperty("glowOutline", GameSettings.TEXT_OUTLINE_QUALITY.value == net.minecraft.client.option.enums.TextOutlineQuality.FANCY);
 		JsonArray colors = new JsonArray(), glows = new JsonArray();
 		for (int i = 0; i < 16; i++) {
 			colors.add(export.textColors[i] == null ? "#000000" : export.textColors[i]);
@@ -1663,6 +1667,7 @@ public final class PackExporter {
 			digest.update(("biome water " + GameSettings.BIOME_WATER.value + "\n").getBytes(StandardCharsets.UTF_8));
 			// leaves shade their neighbours only with Tree Shadows on
 			digest.update(("tree shadows " + GameSettings.TREE_SHADOWS.value + "\n").getBytes(StandardCharsets.UTF_8));
+			digest.update(("text outline " + GameSettings.TEXT_OUTLINE_QUALITY.value + "\n").getBytes(StandardCharsets.UTF_8));
 			// sign text is drawn with the player's font choice
 			digest.update(("font " + GameSettings.FONT.value.getClass().getName() + " " + GameSettings.FONT.value + "\n").getBytes(StandardCharsets.UTF_8));
 			// tile entity textures (signs, statues, ...) aren't in the block atlas: texture packs count by name
