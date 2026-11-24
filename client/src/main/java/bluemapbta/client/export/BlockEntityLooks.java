@@ -100,6 +100,35 @@ final class BlockEntityLooks {
 				String slot = armour.size() > 1 ? armour.get(1).selector() : null;
 				if (slot != null) fields.add(new Field("armor" + shape.ordinal(), "Armor[Slot=" + slot + "].id", NONE.text(), armour));
 			}
+		} else if (te instanceof net.minecraft.core.block.entity.TileEntityFlowerJar) {
+			// the plant: any block tagged as plantable in a jar (mods can add to the tag), with its data
+			List<Value> values = new ArrayList<>();
+			for (Block<?> plant : net.minecraft.core.block.Blocks.blockMap.values()) {
+				if (!net.minecraft.core.block.Blocks.hasTag(plant, net.minecraft.core.block.tag.BlockTags.PLANTABLE_IN_JAR)) continue;
+				// all of the data byte: stacked flowers keep their count in bits 5-6
+				for (int data = 0; data < 256; data++) {
+					int d = data;
+					addSavedJoined(values, block, new String[] {"PlantedId", "PlantedData"}, t -> {
+						var jar = (net.minecraft.core.block.entity.TileEntityFlowerJar) t;
+						jar.flowerInPot = plant.id();
+						jar.flowerData = d;
+					});
+				}
+			}
+			fields.add(new Field("plant", "PlantedId+PlantedData", "0/0", values));
+		} else if (te instanceof net.minecraft.core.block.entity.TileEntityMeshGold) {
+			// the filter item, with its damage only for items whose look depends on it
+			List<Value> values = new ArrayList<>();
+			values.add(NONE);
+			for (var item : net.minecraft.core.item.Item.itemsList) {
+				if (item == null) continue;
+				for (int damage = 0; damage < (item.getHasSubtypes() ? 16 : 1); damage++) {
+					int d = damage;
+					addSavedJoined(values, block, new String[] {"item.id", "item.Damage"},
+							t -> ((net.minecraft.core.block.entity.TileEntityMeshGold) t).filterItem = new net.minecraft.core.item.ItemStack(item, 1, d));
+				}
+			}
+			fields.add(new Field("item", "item.id+item.Damage", NONE.text(), values));
 		} else if (te instanceof net.minecraft.core.block.entity.TileEntityMobSpawner) {
 			List<Value> values = new ArrayList<>();
 			for (var entry : net.minecraft.core.entity.EntityDispatcher.getInstance().entries) {
@@ -181,6 +210,43 @@ final class BlockEntityLooks {
 		}
 	}
 
+	/**
+	 * A value made of several saved values joined with {@code /} (paths like {@code item.id}: a key in a saved
+	 * compound): BTA saves a fresh tile entity set up with {@code set}; saving the value writes everything BTA saved
+	 * (so only for tile entities with one such field).
+	 */
+	private static void addSavedJoined(List<Value> values, Block<?> block, String[] paths, java.util.function.Consumer<TileEntity> set) {
+		try {
+			TileEntity te = block.entitySupplier.get();
+			te.worldObj = WorldEmpty.INSTANCE;
+			te.tilePos = new TilePos(0, 0, 0);
+			set.accept(te);
+			CompoundTag saved = new CompoundTag();
+			te.writeAdditionalData(saved);
+			StringBuilder text = new StringBuilder();
+			for (String path : paths) {
+				String[] segments = path.split("\\.");
+				CompoundTag at = saved;
+				for (int i = 0; i < segments.length - 1 && at != null; i++) {
+					at = at.containsKey(segments[i]) && at.getTag(segments[i]) instanceof CompoundTag c ? c : null;
+				}
+				String part = at == null ? null : text(at, segments[segments.length - 1], null);
+				if (part == null) {
+					if (text.length() == 0) return; // nothing saved
+					part = "0";
+				}
+				text.append(text.length() == 0 ? "" : "/").append(part);
+			}
+			for (Value v : values) if (v.text().contentEquals(text)) return;
+			// everything BTA saved for it (e.g. the mesh's "hasItem" next to "item"): these tile entities have one such field
+			Map<String, com.mojang.nbt.tags.Tag<?>> tags = new LinkedHashMap<>();
+			for (var tag : saved.getValues()) tags.put(tag.getTagName(), tag);
+			values.add(new Value(text.toString(), out -> tags.forEach(out::put)));
+		} catch (Throwable t) {
+			// can't be set up outside a world: left out
+		}
+	}
+
 	private static String text(CompoundTag tag, String key, String fallback) {
 		if (!tag.containsKey(key)) return fallback;
 		Object value = tag.getTag(key).getValue();
@@ -255,6 +321,7 @@ final class BlockEntityLooks {
 			GLRenderer.setColor4f(1, 1, 1, 1);
 			GLRenderer.disableState(State.CULL_FACE); // as the statue draws it
 			GLRenderer.disableState(State.BLEND);
+			GLRenderer.setBlendFunc(net.minecraft.client.render.renderer.BlendFactor.SRC_ALPHA, net.minecraft.client.render.renderer.BlendFactor.ONE_MINUS_SRC_ALPHA);
 			net.minecraft.client.render.item.model.ItemModelDispatcher.getInstance().getDispatch(stack)
 					.render(GLRenderer.getTessellator(), null, stack, "thirdperson_righthand", true, 1, (byte) 0xFF, 1.0F, false);
 			return BlockEntityRecorder.stop();
@@ -690,6 +757,8 @@ final class BlockEntityLooks {
 			GLRenderer.setColor4f(1, 1, 1, 1);
 			GLRenderer.enableState(State.CULL_FACE); // as in the world pass
 			GLRenderer.disableState(State.BLEND);
+			// renderers that turn blending on without choosing a mode get plain transparency, not whatever was set last
+			GLRenderer.setBlendFunc(net.minecraft.client.render.renderer.BlendFactor.SRC_ALPHA, net.minecraft.client.render.renderer.BlendFactor.ONE_MINUS_SRC_ALPHA);
 			TileEntityRenderDispatcher.instance.renderTileEntity(GLRenderer.getTessellator(), te, 0, 0, 0, 0f);
 			return BlockEntityRecorder.stop();
 		} finally {

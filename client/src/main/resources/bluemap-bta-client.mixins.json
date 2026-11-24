@@ -15,6 +15,7 @@
 		"TessellatorFontMixin",
 		"FontRenderBufferMixin",
 		"TileEntityRendererFlagMixin",
-		"BlockColorCustomMixin"
+		"BlockColorCustomMixin",
+		"TileEntityRendererMobSpawnerMixin"
 	]
 }

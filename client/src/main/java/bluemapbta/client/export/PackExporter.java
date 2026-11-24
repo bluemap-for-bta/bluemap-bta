@@ -67,7 +67,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 29;
+	private static final int FORMAT = 32;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -662,8 +662,38 @@ public final class PackExporter {
 		return Arrays.asList(values);
 	}
 
+	/**
+	 * Joined values ({@code a/b}) that look exactly like {@code a/0} (the same parts everywhere) are left out: the map
+	 * falls back to {@code a/0} for values it doesn't know, which draws the same (e.g. 256 jar data values per plant,
+	 * of which only stack sizes differ).
+	 */
+	private static void dropRedundantJoinedValues(BlockExport export) {
+		Map<String, Map<String, String>> partsByValue = new HashMap<>(); // property=value -> combination+meta -> model
+		for (List<FieldPart> parts : export.fieldParts.values()) {
+			for (FieldPart p : parts) {
+				partsByValue.computeIfAbsent(p.property() + "=" + p.value(), k -> new HashMap<>()).put(p.combination().toString(), p.model());
+			}
+		}
+		for (BlockEntityLooks.Field field : export.fields) {
+			if (!field.path().contains("+")) continue;
+			for (BlockEntityLooks.Value v : field.values()) {
+				int slash = v.text().indexOf('/');
+				if (slash < 0) continue;
+				String zero = v.text().substring(0, slash) + "/0".repeat(field.path().split("\\+").length - 1);
+				if (zero.equals(v.text())) continue;
+				Map<String, String> mine = partsByValue.getOrDefault(field.property() + "=" + v.text(), Map.of());
+				Map<String, String> base = partsByValue.get(field.property() + "=" + zero);
+				if (base != null && mine.equals(base)) export.failedValues.add(field.property() + "=" + v.text());
+			}
+		}
+		for (List<FieldPart> parts : export.fieldParts.values()) {
+			parts.removeIf(p -> export.failedValues.contains(p.property() + "=" + p.value()));
+		}
+	}
+
 	/** Blocks with saved fields: a multipart blockstate (the base look by meta and changing fields, plus parts). */
 	private static JsonObject fieldBlockState(String modelBase, BlockExport export) {
+		dropRedundantJoinedValues(export);
 		Map<String, List<Integer>> groups = new LinkedHashMap<>();
 		for (int meta = 0; meta < META_VALUES; meta++) {
 			groups.computeIfAbsent(export.modelIndexByMeta[meta] + "|" + export.yRotationByMeta[meta], k -> new ArrayList<>()).add(meta);
@@ -1674,6 +1704,8 @@ public final class PackExporter {
 			// leaves shade their neighbours only with Tree Shadows on
 			digest.update(("tree shadows " + GameSettings.TREE_SHADOWS.value + "\n").getBytes(StandardCharsets.UTF_8));
 			digest.update(("text outline " + GameSettings.TEXT_OUTLINE_QUALITY.value + "\n").getBytes(StandardCharsets.UTF_8));
+			// items in gold meshes are drawn flat or 3D by this setting
+			digest.update(("items 3d " + GameSettings.ITEMS_3D.value + "\n").getBytes(StandardCharsets.UTF_8));
 			// sign text is drawn with the player's font choice
 			digest.update(("font " + GameSettings.FONT.value.getClass().getName() + " " + GameSettings.FONT.value + "\n").getBytes(StandardCharsets.UTF_8));
 			// tile entity textures (signs, statues, ...) aren't in the block atlas: texture packs count by name
