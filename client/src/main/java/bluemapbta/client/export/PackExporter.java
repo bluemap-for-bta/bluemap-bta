@@ -67,7 +67,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 32;
+	private static final int FORMAT = 33;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -156,13 +156,41 @@ public final class PackExporter {
 	 * they can't run elsewhere) for about {@code budgetNanos}, then returns. Returns true once all blocks are done and
 	 * the pack is being written (on a background thread: that part touches no game state).
 	 */
+	/** Time spent per phase (main thread), for the log: see {@link #PHASES}. */
+	private final long[] phaseNanos = new long[6];
+	private static final String[] PHASES = {"blocks", "saved block entity data", "font", "item looks", "neighbour shapes", "texture copies"};
+	private int steps;
+
 	public boolean step(long budgetNanos) {
 		if (writing) return true;
+		steps++;
 		long deadline = System.nanoTime() + budgetNanos;
 		while (System.nanoTime() < deadline) {
+			long t0 = System.nanoTime();
+			int phase = phase();
+			try {
+				if (stepOnce()) return true;
+			} finally {
+				phaseNanos[phase] += System.nanoTime() - t0;
+			}
+		}
+		return false;
+	}
+
+	private int phase() {
+		if (blockIndex < blocks.size()) return current != null && !current.fieldWork.isEmpty() ? 1 : 0;
+		if (fontWork != null && !fontWork.isEmpty()) return 2;
+		if (itemWork != null && !itemWork.isEmpty()) return 3;
+		if (copyWork == null) return 4; // neighbour shapes run until the texture copies are set up
+		return 5;
+	}
+
+	/** One unit of work; true once the pack is being written. */
+	private boolean stepOnce() {
+		{
 			if (blockIndex < blocks.size()) {
 				stepBlock(blocks.get(blockIndex));
-				continue;
+				return false;
 			}
 			// the font (for text on signs)
 			if (fontWork != null && !fontWork.isEmpty()) {
@@ -174,7 +202,7 @@ public final class PackExporter {
 					if (!warnings.contains(warning)) warnings.add(warning);
 					fontWork.clear();
 				}
-				continue;
+				return false;
 			}
 			// item looks (for statues' held items), one recording per step
 			if (itemWork != null && !itemWork.isEmpty()) {
@@ -185,21 +213,20 @@ public final class PackExporter {
 					String warning = "recording an item look failed: " + t;
 					if (!warnings.contains(warning)) warnings.add(warning);
 				}
-				continue;
+				return false;
 			}
 			// second pass: blocks whose look depends on their neighbours (all blocks' models must be known)
-			if (shapes.step()) continue;
+			if (shapes.step()) return false;
 			// then copy the textures and colour maps out of the game, one at a time
 			if (copyWork == null) copyWork = copyWork();
 			Runnable copy = copyWork.poll();
 			if (copy != null) {
 				copy.run();
-				continue;
+				return false;
 			}
 			startWriting();
 			return true;
 		}
-		return false;
 	}
 
 	private volatile int olderPacks;
@@ -411,6 +438,13 @@ public final class PackExporter {
 			texts.put("assets/minecraft/btaFont.json", GSON.toJson(font));
 		}
 		long renderMillis = System.currentTimeMillis() - startTime;
+		StringBuilder phases = new StringBuilder();
+		long busy = 0;
+		for (int i = 0; i < PHASES.length; i++) {
+			busy += phaseNanos[i];
+			phases.append(i == 0 ? "" : ", ").append(PHASES[i]).append(' ').append(phaseNanos[i] / 1_000_000).append(" ms");
+		}
+		String timing = String.format("export work %d ms over %d frames (%s)", busy / 1_000_000, steps, phases);
 		int exported = exportedKeys.size();
 
 		Thread writer = new Thread(() -> {
@@ -425,6 +459,7 @@ public final class PackExporter {
 				BlueMapClient.LOGGER.info("BlueMap for BTA: exported {} blocks ({} models, {} textures, {} skipped, {} warnings) to {} ({} ms rendering, {} ms total)",
 						exported, modelCount, usedIcons.size(), skipped.size(), warnings.size(), zip,
 						renderMillis, System.currentTimeMillis() - startTime);
+				BlueMapClient.LOGGER.info("BlueMap for BTA: {}", timing);
 				for (String warning : warnings) BlueMapClient.LOGGER.warn("BlueMap for BTA export: {}", warning);
 				olderPacks = logOlderPacks(zip);
 			} catch (Throwable t) {

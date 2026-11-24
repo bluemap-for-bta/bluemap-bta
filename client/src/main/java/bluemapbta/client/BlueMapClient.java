@@ -23,6 +23,26 @@ public final class BlueMapClient implements ClientModInitializer {
 	 */
 	private static final long BUDGET_TITLE_SCREEN = TimeUnit.MILLISECONDS.toNanos(6);
 	private static final long BUDGET_IN_WORLD = TimeUnit.MILLISECONDS.toNanos(2);
+	/**
+	 * At the title screen the export takes the frame time the game doesn't need: while frames keep coming at 60 per
+	 * second or faster, its slice grows (up to this), as soon as one is slower it shrinks (back to the minimum above).
+	 */
+	private static final long BUDGET_TITLE_SCREEN_MAX = TimeUnit.MILLISECONDS.toNanos(12);
+	private static final long TARGET_FRAME = TimeUnit.MICROSECONDS.toNanos(16_700);
+	private static final long BUDGET_STEP_UP = TimeUnit.MICROSECONDS.toNanos(500), BUDGET_STEP_DOWN = TimeUnit.MILLISECONDS.toNanos(1);
+	private static long titleBudget = BUDGET_TITLE_SCREEN;
+	private static long lastFrame;
+
+	/** The export's slice for this frame. */
+	private static long budget(Minecraft mc) {
+		long now = System.nanoTime();
+		long frame = lastFrame == 0 ? TARGET_FRAME : now - lastFrame;
+		lastFrame = now;
+		if (mc.currentWorld != null) return BUDGET_IN_WORLD;
+		if (frame <= TARGET_FRAME) titleBudget = Math.min(BUDGET_TITLE_SCREEN_MAX, titleBudget + BUDGET_STEP_UP);
+		else titleBudget = Math.max(BUDGET_TITLE_SCREEN, titleBudget - BUDGET_STEP_DOWN);
+		return titleBudget;
+	}
 	/** How long the "ready" or "failed" line stays on screen. */
 	private static final long DONE_MESSAGE_MILLIS = 5000, OLDER_PACKS_MESSAGE_MILLIS = 10000, FAILED_MESSAGE_MILLIS = 15000;
 	private static final String FAILED_MESSAGE = "BlueMap: preparing map resources failed (see the log)";
@@ -73,7 +93,7 @@ public final class BlueMapClient implements ClientModInitializer {
 					LOGGER.info("BlueMap for BTA: textures were reloaded, restarting the export");
 					startExport();
 				}
-				if (export != null) export.step(mc.currentWorld == null ? BUDGET_TITLE_SCREEN : BUDGET_IN_WORLD);
+				if (export != null) export.step(budget(mc));
 				if (export != null && export.isWritten()) {
 					boolean failed = export.hasFailed();
 					int older = export.olderPacks();
