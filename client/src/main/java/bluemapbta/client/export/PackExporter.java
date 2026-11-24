@@ -17,7 +17,6 @@ import net.minecraft.client.render.block.color.BlockColorTallGrass;
 import net.minecraft.client.render.block.color.BlockColorWater;
 import net.minecraft.client.render.block.model.BlockModel;
 import net.minecraft.client.render.block.model.BlockModelDispatcher;
-import net.minecraft.client.render.block.model.BlockModelEmpty;
 import net.minecraft.client.render.block.model.BlockModelFluid;
 import net.minecraft.client.render.colorizer.ColorMap;
 import net.minecraft.client.render.colorizer.Colorizer;

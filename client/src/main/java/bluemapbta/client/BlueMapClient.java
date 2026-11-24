@@ -54,7 +54,6 @@ public final class BlueMapClient implements ClientModInitializer {
 
 	private static PackExporter export;
 	private static boolean started;
-	private static boolean spikeDone; // SPIKE
 
 	/** Generated files on the client: {@code <instance>/bluemap-bta/}, the same layout as the server's data folder. */
 	public static Path dataFolder() {
@@ -82,16 +81,6 @@ public final class BlueMapClient implements ClientModInitializer {
 	/** Called on the main thread at the end of every frame: works on the export and shows its progress. */
 	public static void onFrame(Minecraft mc) {
 		if (!started) return;
-		if (!spikeDone) {
-			spikeDone = true;
-			if (java.nio.file.Files.exists(dataFolder().resolve("te-spike"))) {
-				try {
-					bluemapbta.client.export.BlockEntitySpike.run(mc, dataFolder().resolve("te-spike-out"));
-				} catch (Throwable t) {
-					LOGGER.error("te-spike failed", t);
-				}
-			}
-		}
 		if (export != null) {
 			try {
 				if (export.isOutdated()) {
