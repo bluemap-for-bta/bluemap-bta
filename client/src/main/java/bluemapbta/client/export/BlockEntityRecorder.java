@@ -40,6 +40,14 @@ public final class BlockEntityRecorder {
 
 	private BlockEntityRecorder() {}
 
+	/** While recording: colours for colour-mapped items (see BlockColorCustomMixin), or null to leave them to BTA. */
+	public static java.util.function.Function<net.minecraft.client.render.colorizer.Colorizer, Integer> fallbackColors;
+
+	public static Integer fallbackColor(net.minecraft.client.render.colorizer.Colorizer colorizer) {
+		if (!active || fallbackColors == null) return null;
+		return fallbackColors.apply(colorizer);
+	}
+
 	public static boolean isActive() {
 		return active;
 	}

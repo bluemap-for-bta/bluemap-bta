@@ -223,6 +223,28 @@ final class BlockEntityLooks {
 	 * this call: {@code TileEntityRendererStatue.renderHeldItem}).
 	 */
 	List<BlockEntityRecorder.Quad> recordItem(net.minecraft.core.item.ItemStack stack) {
+		// BTA colours block items (grass, leaves, ...) only while drawing them as items
+		var renderBlocks = renderBlocks();
+		boolean inventoryTint = renderBlocks != null && renderBlocks.useInventoryTint;
+		if (renderBlocks != null) renderBlocks.useInventoryTint = true;
+		try {
+			return recordItemInternal(stack);
+		} finally {
+			if (renderBlocks != null) renderBlocks.useInventoryTint = inventoryTint;
+		}
+	}
+
+	private static net.minecraft.client.render.block.model.RenderBlocks renderBlocks() {
+		try {
+			var field = net.minecraft.client.render.block.model.BlockModelStandard.class.getDeclaredField("renderBlocks");
+			field.setAccessible(true);
+			return (net.minecraft.client.render.block.model.RenderBlocks) field.get(null);
+		} catch (ReflectiveOperationException e) {
+			return null;
+		}
+	}
+
+	private List<BlockEntityRecorder.Quad> recordItemInternal(net.minecraft.core.item.ItemStack stack) {
 		Minecraft mc = Minecraft.getMinecraft();
 		WorldClient world = mc.currentWorld;
 		mc.currentWorld = WorldEmpty.INSTANCE;
@@ -696,10 +718,29 @@ final class BlockEntityLooks {
 				uv = atlasToIcon(q);
 				if (uv == null) continue;
 			}
-			// a colour BTA draws the quad with (redstone dust, dyed items, ...): the quad's own colour on the map
+			// a colour BTA draws the quad with (redstone dust, grass and leaf items, ...): the quad's own colour on the map.
+			// BTA only tints the pixels its mask layer marks: a partly masked texture is drawn uncoloured with a
+			// coloured overlay of the masked pixels (as for blocks)
 			String color = (q.argb() & 0xFFFFFF) == 0xFFFFFF ? null : String.format("#%06x", q.argb() & 0xFFFFFF);
-			out.add(quad(q.xyz(), uv, texture, false, color));
-			if (!q.cull()) out.add(quad(q.xyz(), uv, texture, true, color));
+			// colour-mapped (grass, leaves, ...): the map colours it in the world's current season; the marker's
+			// brightness is BTA's shading of the face, kept as a grey colour
+			String colorizer = null;
+			int r = q.argb() >> 16 & 0xFF, g = q.argb() >> 8 & 0xFF, b = q.argb() & 0xFF;
+			if (g <= 2 && r >= 64) {
+				int index = (int) Math.round(b * (double) MARKER_RED / r / MARKER_STEP) - 1;
+				if (index >= 0 && index < colorizerMarkers.size()) {
+					colorizer = colorizerMarkers.get(index);
+					int shade = channel(Math.min(1, r / (double) MARKER_RED * 255 / 255.0));
+					color = shade >= 254 ? null : String.format("#%02x%02x%02x", shade, shade, shade);
+				}
+			}
+			String overlay = (color != null || colorizer != null) && q.texture().startsWith("atlas:") ? maskOverlay(q, texture) : null;
+			out.add(quad(q.xyz(), uv, texture, false, overlay != null ? null : color, overlay != null ? null : colorizer));
+			if (!q.cull()) out.add(quad(q.xyz(), uv, texture, true, overlay != null ? null : color, overlay != null ? null : colorizer));
+			if (overlay != null) {
+				out.add(quad(q.xyz(), uv, overlay, false, color, colorizer));
+				if (!q.cull()) out.add(quad(q.xyz(), uv, overlay, true, color, colorizer));
+			}
 		}
 		return out;
 	}
@@ -753,6 +794,10 @@ final class BlockEntityLooks {
 	}
 
 	private static JsonObject quad(float[] xyz, float[] uv, String texture, boolean reversed, String color) {
+		return quad(xyz, uv, texture, reversed, color, null);
+	}
+
+	private static JsonObject quad(float[] xyz, float[] uv, String texture, boolean reversed, String color, String colorizer) {
 		JsonArray vertices = new JsonArray();
 		for (int i = 0; i < 4; i++) {
 			int c = reversed ? 3 - i : i;
@@ -766,7 +811,25 @@ final class BlockEntityLooks {
 		quad.add("vertices", vertices);
 		quad.addProperty("texture", texture);
 		if (color != null) quad.addProperty("color", color);
+		if (colorizer != null) quad.addProperty("colorizer", colorizer); // climate: BTA's item colour (1.0, 0.7), the default
 		return quad;
+	}
+
+	/**
+	 * Colour-mapped items (grass, leaves, ...) are recorded with a marker colour per colour map instead of a colour
+	 * (BlockColorCustomMixin): red {@value #MARKER_RED}, no green, blue (index + 1) * {@value #MARKER_STEP} scaled the
+	 * same, so the marker survives BTA darkening a face (its ratio stays).
+	 */
+	private static final int MARKER_RED = 252, MARKER_STEP = 8;
+	private static final List<String> colorizerMarkers = new ArrayList<>();
+
+	static synchronized int marker(net.minecraft.client.render.colorizer.Colorizer colorizer) {
+		int index = colorizerMarkers.indexOf(colorizer.name);
+		if (index < 0) {
+			index = colorizerMarkers.size();
+			colorizerMarkers.add(colorizer.name);
+		}
+		return 0xFF000000 | MARKER_RED << 16 | Math.min(255, (index + 1) * MARKER_STEP);
 	}
 
 	/**
@@ -858,6 +921,41 @@ final class BlockEntityLooks {
 			images.put("assets/" + PackExporter.NAMESPACE + "/textures/block/te/" + path + ".png", image);
 		}
 		textureKeys.put(id, key);
+		return key;
+	}
+
+	/**
+	 * For an atlas quad BTA tints: if the atlas' mask layer marks only part of the icon, a texture of just those
+	 * pixels (the overlay to colour) and its key; null if all or none of it is marked (then the whole quad is coloured).
+	 */
+	private String maskOverlay(BlockEntityRecorder.Quad q, String texture) {
+		String key = texture + "_overlay";
+		if (textureKeys.containsValue(key)) return key;
+		if (textureKeys.containsKey("none:" + key)) return null;
+		IconCoordinate icon = atlasIcon(q);
+		AtlasStitcher atlas = TextureRegistry.stitcherMap.get(q.texture().substring(6));
+		BufferedImage color = atlas == null ? null : atlas.layerImageMap.get("color");
+		BufferedImage mask = atlas == null ? null : atlas.layerImageMap.get("maskColor");
+		if (icon == null || color == null || mask == null) {
+			textureKeys.put("none:" + key, null);
+			return null;
+		}
+		BufferedImage out = new BufferedImage(icon.width, icon.height, BufferedImage.TYPE_INT_ARGB);
+		int masked = 0;
+		for (int y = 0; y < icon.height; y++) {
+			for (int x = 0; x < icon.width; x++) {
+				if (((mask.getRGB(icon.iconX + x, icon.iconY + y) >> 16) & 0xFF) <= 127) continue; // as PackExporter.isMasked
+				out.setRGB(x, y, color.getRGB(icon.iconX + x, icon.iconY + y));
+				masked++;
+			}
+		}
+		if (masked == 0 || masked == icon.width * icon.height) {
+			textureKeys.put("none:" + key, null);
+			return null;
+		}
+		String path = "assets/" + PackExporter.NAMESPACE + "/textures/" + key.substring(PackExporter.NAMESPACE.length() + 1) + ".png";
+		images.put(path, out);
+		textureKeys.put(key, key);
 		return key;
 	}
 

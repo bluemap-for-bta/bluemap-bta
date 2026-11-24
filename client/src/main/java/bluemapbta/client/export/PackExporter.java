@@ -67,7 +67,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 26;
+	private static final int FORMAT = 29;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -127,6 +127,7 @@ public final class PackExporter {
 		this.icons = new IconIndex(atlas);
 		this.blocks = new ArrayList<>(Blocks.blockMap.values());
 		this.blocks.sort(Comparator.comparingInt(Block::id));
+		BlockEntityRecorder.fallbackColors = BlockEntityLooks::marker;
 	}
 
 	/** Starts an export unless the existing pack is up to date; returns the running export, or null. */
