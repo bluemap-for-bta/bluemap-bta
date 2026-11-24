@@ -261,7 +261,7 @@ public final class PackExporter {
 			exportMeta(current, block, model, meta);
 			if (++meta < META_VALUES) return;
 			current.cullsIdentical = cullsIdentical(block, model);
-			shapes.recordMetaClasses(block, current.modelIndexByMeta);
+			shapes.recordMetaClasses(block, current.lookClassByMeta());
 			if (!shapes.addIfDependent(block, model, current)) finishBlock(block, current, null);
 		} catch (Throwable t) {
 			warnings.add(key + ": " + t);
@@ -283,9 +283,11 @@ public final class PackExporter {
 		JsonObject variants = variantsOverride != null ? variantsOverride : new JsonObject();
 		for (int meta = 0; variantsOverride == null && meta < META_VALUES; meta++) {
 			int index = export.modelIndexByMeta[meta];
-			if (meta > 0 && index == export.modelIndexByMeta[0]) continue;
+			float y = export.yRotationByMeta[meta];
+			if (meta > 0 && index == export.modelIndexByMeta[0] && y == export.yRotationByMeta[0]) continue;
 			JsonObject variant = new JsonObject();
 			variant.addProperty("model", modelBase + "/" + index);
+			if (y != 0) variant.addProperty("y", y);
 			variants.add(meta == 0 ? "" : "meta=" + meta, variant);
 		}
 		JsonObject blockState = new JsonObject();
@@ -388,6 +390,18 @@ public final class PackExporter {
 		boolean cullsIdentical;
 		/** Drawn (also) by a tile entity renderer: its recorded look is added to each meta's model. */
 		boolean hasBlockEntity;
+		/** Variant rotation around the vertical axis (degrees) per meta: the model is an earlier meta's look turned. */
+		final float[] yRotationByMeta = new float[META_VALUES];
+		final Map<String, Float> yRotationByRender = new HashMap<>();
+		/** Tile-entity-only looks so far (model quads) with their model index, to find turned copies. */
+		final List<Map.Entry<JsonArray, Integer>> blockEntityLooks = new ArrayList<>();
+
+		/** Same model and same rotation: same look (for the neighbour table's meta classes). */
+		int[] lookClassByMeta() {
+			int[] classes = new int[META_VALUES];
+			for (int m = 0; m < META_VALUES; m++) classes[m] = modelIndexByMeta[m] * 1024 + Math.round(yRotationByMeta[m] * 2);
+			return classes;
+		}
 
 		BlockExport(BlockColor blockColor) {
 			this.blockColor = blockColor;
@@ -439,6 +453,7 @@ public final class PackExporter {
 		Integer known = export.modelIndexByRender.get(renderKey);
 		if (known != null) {
 			export.modelIndexByMeta[meta] = known;
+			export.yRotationByMeta[meta] = export.yRotationByRender.getOrDefault(renderKey, 0f);
 			export.tintByMeta[meta] = recordedTint(block, meta, tints);
 			return;
 		}
@@ -451,8 +466,25 @@ public final class PackExporter {
 			export.randomOffset = true;
 		}
 
+		// a look drawn only by a tile entity that is an earlier one turned (signs and statues turn in 22.5 degree
+		// steps): reuse that model, turned by the variant (any angle; BlueMap applies it as a matrix)
+		if (faces.isEmpty() && blockEntityQuads != null && !blockEntityQuads.isEmpty()) {
+			for (Map.Entry<JsonArray, Integer> look : export.blockEntityLooks) {
+				float y = BlockEntityLooks.turnedBy(look.getKey(), blockEntityQuads);
+				if (Float.isNaN(y)) continue;
+				export.modelIndexByMeta[meta] = look.getValue();
+				export.yRotationByMeta[meta] = y;
+				export.tintByMeta[meta] = -1;
+				export.modelIndexByRender.put(renderKey, look.getValue());
+				export.yRotationByRender.put(renderKey, y);
+				return;
+			}
+		}
+
 		int index = modelIndex(export, block, model, meta, faces, true, tints, blockEntityQuads);
 		export.modelIndexByMeta[meta] = index;
+		if (faces.isEmpty() && blockEntityQuads != null && !blockEntityQuads.isEmpty())
+			export.blockEntityLooks.add(Map.entry(blockEntityQuads, index));
 		export.modelIndexByRender.put(renderKey, index);
 	}
 

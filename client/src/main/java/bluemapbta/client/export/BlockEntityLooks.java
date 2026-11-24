@@ -129,6 +129,37 @@ final class BlockEntityLooks {
 		return key.toString();
 	}
 
+	/**
+	 * If {@code turned} is {@code base} turned around the block's vertical axis by a multiple of 22.5 degrees, the
+	 * angle as a blockstate variant's {@code y} (BlueMap's convention, clockwise seen from above:
+	 * x' = x cos y - z sin y, z' = x sin y + z cos y around the block centre); NaN otherwise. Quads must match in
+	 * order (the same renderer draws them in the same order), corners within 1/100 model unit, UVs and textures
+	 * exactly.
+	 */
+	static float turnedBy(JsonArray base, JsonArray turned) {
+		if (base.size() != turned.size()) return Float.NaN;
+		for (int step = 1; step < 16; step++) {
+			double y = Math.toRadians(step * 22.5), cos = Math.cos(y), sin = Math.sin(y);
+			boolean match = true;
+			for (int i = 0; match && i < base.size(); i++) {
+				JsonObject a = base.get(i).getAsJsonObject(), b = turned.get(i).getAsJsonObject();
+				if (!a.get("texture").equals(b.get("texture"))) return Float.NaN;
+				JsonArray va = a.getAsJsonArray("vertices"), vb = b.getAsJsonArray("vertices");
+				for (int c = 0; match && c < 4; c++) {
+					JsonArray p = va.get(c).getAsJsonArray(), q = vb.get(c).getAsJsonArray();
+					double x = p.get(0).getAsDouble() - 8, z = p.get(2).getAsDouble() - 8;
+					match = Math.abs(x * cos - z * sin + 8 - q.get(0).getAsDouble()) < 0.01
+							&& Math.abs(p.get(1).getAsDouble() - q.get(1).getAsDouble()) < 0.01
+							&& Math.abs(x * sin + z * cos + 8 - q.get(2).getAsDouble()) < 0.01
+							&& Math.abs(p.get(3).getAsDouble() - q.get(3).getAsDouble()) < 0.001
+							&& Math.abs(p.get(4).getAsDouble() - q.get(4).getAsDouble()) < 0.001;
+				}
+			}
+			if (match) return (float) (step * 22.5);
+		}
+		return Float.NaN;
+	}
+
 	private static JsonObject quad(float[] xyz, float[] uv, String texture, boolean reversed) {
 		JsonArray vertices = new JsonArray();
 		for (int i = 0; i < 4; i++) {
