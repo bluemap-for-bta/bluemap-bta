@@ -54,8 +54,15 @@ final class BlockEntityLooks {
 	// -----------------------------------------------------------------------------------------------------------------
 	// Layer 2: saved fields that change the look
 
-	/** A value of a saved field: its text as the map reads it, and how to save it. */
-	record Value(String text, java.util.function.Consumer<CompoundTag> save) {}
+	/** A value of a saved field: its text as the map reads it, and how to save it ({@code selector}: see addSavedElement). */
+	record Value(String text, java.util.function.Consumer<CompoundTag> save, String selector) {
+		Value(String text, java.util.function.Consumer<CompoundTag> save) {
+			this(text, save, null);
+		}
+	}
+
+	/** No value saved (an empty slot): the map's default when the path finds nothing. */
+	static final Value NONE = new Value("none", tag -> {});
 
 	/** A saved field that changes the look; {@code path} is its key in the saved data (see BtaBlockEntityRules). */
 	record Field(String property, String path, String defaultValue, List<Value> values) {}
@@ -81,6 +88,18 @@ final class BlockEntityLooks {
 				addSaved(values, block, "Pose", t -> ((net.minecraft.core.block.entity.TileEntityStatue) t).setPose(pose));
 			}
 			fields.add(new Field("pose", "Pose", text(fresh, "Pose", "0"), values));
+			// armour: one field per slot, the armour items (incl. quivers, skates) that go there
+			for (var shape : net.minecraft.core.enums.HumanArmorShape.values()) {
+				List<Value> armour = new ArrayList<>();
+				armour.add(NONE);
+				for (var item : net.minecraft.core.item.Item.itemsList) {
+					if (!(item instanceof net.minecraft.core.item.IArmorItem<?> a) || a.getArmorShape() != shape) continue;
+					addSavedElement(armour, block, "Armor", "Slot", "id",
+							t -> ((net.minecraft.core.block.entity.TileEntityStatue) t).setItemInArmorSlot(shape, new net.minecraft.core.item.ItemStack(item)));
+				}
+				String slot = armour.size() > 1 ? armour.get(1).selector() : null;
+				if (slot != null) fields.add(new Field("armor" + shape.ordinal(), "Armor[Slot=" + slot + "].id", NONE.text(), armour));
+			}
 		} else if (te instanceof net.minecraft.core.block.entity.TileEntityMobSpawner) {
 			List<Value> values = new ArrayList<>();
 			for (var entry : net.minecraft.core.entity.EntityDispatcher.getInstance().entries) {
@@ -105,6 +124,12 @@ final class BlockEntityLooks {
 	 * value (and its NBT type) is exactly what BTA writes and reads back. Skipped if that fails.
 	 */
 	private static void addSaved(List<Value> values, Block<?> block, String key, java.util.function.Consumer<TileEntity> set) {
+		addSaved(values, block, key, set, false);
+	}
+
+	/** As above; {@code compound}: the saved value is a compound (e.g. an item stack), its text is "compound". */
+	private static void addSaved(List<Value> values, Block<?> block, String key, java.util.function.Consumer<TileEntity> set,
+								 boolean compound) {
 		try {
 			TileEntity te = block.entitySupplier.get();
 			te.worldObj = WorldEmpty.INSTANCE;
@@ -113,13 +138,46 @@ final class BlockEntityLooks {
 			CompoundTag saved = new CompoundTag();
 			te.writeAdditionalData(saved);
 			if (!saved.containsKey(key)) return;
-			String text = text(saved, key, null);
+			String text = compound ? "compound" : text(saved, key, null);
 			if (text == null) return;
 			com.mojang.nbt.tags.Tag<?> tag = saved.getTag(key);
 			for (Value v : values) if (v.text().equals(text)) return;
 			values.add(new Value(text, out -> out.put(key, tag)));
 		} catch (Throwable t) {
 			// can't be set up outside a world: left out (the map shows the default)
+		}
+	}
+
+	/**
+	 * A value saved as an element of a list (e.g. a statue's armour: {@code Armor} entries with {@code Slot} and
+	 * {@code id}): BTA saves a fresh tile entity set up with {@code set}; the element's {@code valueKey} is the value,
+	 * its {@code selectorKey} the selector (path {@code List[Selector=..].valueKey}). Saving adds the element to the
+	 * list, so values of several such fields combine.
+	 */
+	private static void addSavedElement(List<Value> values, Block<?> block, String list, String selectorKey, String valueKey,
+										java.util.function.Consumer<TileEntity> set) {
+		try {
+			TileEntity te = block.entitySupplier.get();
+			te.worldObj = WorldEmpty.INSTANCE;
+			te.tilePos = new TilePos(0, 0, 0);
+			set.accept(te);
+			CompoundTag saved = new CompoundTag();
+			te.writeAdditionalData(saved);
+			if (!saved.containsKey(list)) return;
+			for (var element : saved.getList(list)) {
+				if (!(element instanceof CompoundTag c) || !c.containsKey(valueKey) || !c.containsKey(selectorKey)) continue;
+				String text = text(c, valueKey, null), selector = text(c, selectorKey, null);
+				if (text == null || selector == null) continue;
+				for (Value v : values) if (v.text().equals(text)) return;
+				values.add(new Value(text, out -> {
+					com.mojang.nbt.tags.ListTag tags = out.containsKey(list) ? out.getList(list) : new com.mojang.nbt.tags.ListTag();
+					tags.addTag(c);
+					out.put(list, tags);
+				}, selector));
+				return;
+			}
+		} catch (Throwable t) {
+			// can't be set up outside a world: left out
 		}
 	}
 
@@ -158,6 +216,354 @@ final class BlockEntityLooks {
 		JsonArray a = new JsonArray();
 		a.add(quad);
 		return a;
+	}
+
+	/**
+	 * Records an item as a statue holds it, in the hand's own frame (the statue applies the hand's transform before
+	 * this call: {@code TileEntityRendererStatue.renderHeldItem}).
+	 */
+	List<BlockEntityRecorder.Quad> recordItem(net.minecraft.core.item.ItemStack stack) {
+		Minecraft mc = Minecraft.getMinecraft();
+		WorldClient world = mc.currentWorld;
+		mc.currentWorld = WorldEmpty.INSTANCE;
+		GLRenderer.pushFrame();
+		BlockEntityRecorder.start();
+		try {
+			GLRenderer.modelM4f().identity();
+			GLRenderer.setColor4f(1, 1, 1, 1);
+			GLRenderer.disableState(State.CULL_FACE); // as the statue draws it
+			GLRenderer.disableState(State.BLEND);
+			net.minecraft.client.render.item.model.ItemModelDispatcher.getInstance().getDispatch(stack)
+					.render(GLRenderer.getTessellator(), null, stack, "thirdperson_righthand", true, 1, (byte) 0xFF, 1.0F, false);
+			return BlockEntityRecorder.stop();
+		} finally {
+			if (BlockEntityRecorder.isActive()) BlockEntityRecorder.stop();
+			GLRenderer.getTessellator().drawing = false;
+			GLRenderer.popFrame();
+			mc.currentWorld = world;
+		}
+	}
+
+	/**
+	 * A model attached by saved data at a transform (the item a statue holds): the map picks the model by the value
+	 * at {@code path} (with the one at {@code variantPath}, if that changes the look) and places it with the
+	 * transform recorded for the block's look. {@code probe}: a saved value whose model is recorded to find the
+	 * transform (a stone block: eight corners, so the transform is fully determined).
+	 */
+	record Attachment(String path, String variantPath, Value probe, net.minecraft.core.item.ItemStack probeStack) {}
+
+	static List<Attachment> attachments(Block<?> block) {
+		if (block.entitySupplier == null) return List.of();
+		TileEntity te = block.entitySupplier.get();
+		if (!(te instanceof net.minecraft.core.block.entity.TileEntityStatue)) return List.of();
+		var stack = new net.minecraft.core.item.ItemStack(net.minecraft.core.block.Blocks.STONE);
+		List<Value> probe = new ArrayList<>();
+		addSaved(probe, block, "HeldItem", t -> ((net.minecraft.core.block.entity.TileEntityStatue) t).setHeldItem(stack), true);
+		if (probe.isEmpty()) return List.of();
+		return List.of(new Attachment("HeldItem.id", "HeldItem.Damage", probe.get(0), stack));
+	}
+
+	/** An item's look as a statue holds it, as model quads in the hand's frame. */
+	JsonArray itemQuads(net.minecraft.core.item.ItemStack stack) {
+		return toModelQuads(stack.getItem().namespaceID.toString(), recordItem(stack));
+	}
+
+	/**
+	 * The affine transform (model units, row-major 3x4) that maps {@code from}'s corners onto {@code to}'s, quad by
+	 * quad in order, by least squares; null if they don't correspond or don't fit within 1/100 model unit.
+	 */
+	static double[] solveAffine(JsonArray from, JsonArray to) {
+		if (from.size() != to.size() || from.isEmpty()) return null;
+		List<double[]> p = new ArrayList<>(), q = new ArrayList<>();
+		for (int i = 0; i < from.size(); i++) {
+			JsonArray a = from.get(i).getAsJsonObject().getAsJsonArray("vertices"), b = to.get(i).getAsJsonObject().getAsJsonArray("vertices");
+			for (int c = 0; c < 4; c++) {
+				JsonArray u = a.get(c).getAsJsonArray(), v = b.get(c).getAsJsonArray();
+				p.add(new double[] {u.get(0).getAsDouble(), u.get(1).getAsDouble(), u.get(2).getAsDouble(), 1});
+				q.add(new double[] {v.get(0).getAsDouble(), v.get(1).getAsDouble(), v.get(2).getAsDouble()});
+			}
+		}
+		double[][] ata = new double[4][4];
+		double[][] atb = new double[3][4];
+		for (int n = 0; n < p.size(); n++) {
+			for (int i = 0; i < 4; i++) {
+				for (int j = 0; j < 4; j++) ata[i][j] += p.get(n)[i] * p.get(n)[j];
+				for (int k = 0; k < 3; k++) atb[k][i] += p.get(n)[i] * q.get(n)[k];
+			}
+		}
+		double[] m = new double[12];
+		for (int k = 0; k < 3; k++) {
+			double[] x = solve4(ata, atb[k]);
+			if (x == null) return null;
+			System.arraycopy(x, 0, m, k * 4, 4);
+		}
+		for (int n = 0; n < p.size(); n++) {
+			for (int k = 0; k < 3; k++) {
+				double v = m[k * 4] * p.get(n)[0] + m[k * 4 + 1] * p.get(n)[1] + m[k * 4 + 2] * p.get(n)[2] + m[k * 4 + 3];
+				if (Math.abs(v - q.get(n)[k]) > 0.01) return null;
+			}
+		}
+		return m;
+	}
+
+	private static double[] solve4(double[][] a0, double[] b0) {
+		double[][] a = new double[4][5];
+		for (int i = 0; i < 4; i++) {
+			System.arraycopy(a0[i], 0, a[i], 0, 4);
+			a[i][4] = b0[i];
+		}
+		for (int col = 0; col < 4; col++) {
+			int pivot = col;
+			for (int r = col + 1; r < 4; r++) if (Math.abs(a[r][col]) > Math.abs(a[pivot][col])) pivot = r;
+			if (Math.abs(a[pivot][col]) < 1e-9) return null;
+			double[] t = a[col]; a[col] = a[pivot]; a[pivot] = t;
+			for (int r = 0; r < 4; r++) {
+				if (r == col) continue;
+				double f = a[r][col] / a[col][col];
+				for (int c = col; c < 5; c++) a[r][c] -= f * a[col][c];
+			}
+		}
+		double[] x = new double[4];
+		for (int i = 0; i < 4; i++) x[i] = a[i][4] / a[i][i];
+		return x;
+	}
+
+	/**
+	 * The transform for the map (block units, row-major 4x4): {@code m} (model units) followed by the look's turn
+	 * {@code y} around the block's vertical centre line (as a variant's {@code y}).
+	 */
+	static float[] blockMatrix(double[] m, float y) {
+		double r = Math.toRadians(y), cos = Math.cos(r), sin = Math.sin(r);
+		double[][] rot = {{cos, 0, -sin}, {0, 1, 0}, {sin, 0, cos}};
+		double[][] a = new double[3][3];
+		double[] t = new double[3];
+		for (int i = 0; i < 3; i++) {
+			for (int j = 0; j < 3; j++) a[i][j] = m[i * 4 + j];
+			t[i] = m[i * 4 + 3] / 16 - (i == 1 ? 0 : 0.5); // block units, relative to the centre line
+		}
+		float[] out = new float[16];
+		for (int i = 0; i < 3; i++) {
+			double ti = 0;
+			for (int j = 0; j < 3; j++) {
+				double v = 0;
+				for (int k = 0; k < 3; k++) v += rot[i][k] * a[k][j];
+				out[i * 4 + j] = (float) v;
+				ti += rot[i][j] * t[j];
+			}
+			out[i * 4 + 3] = (float) (ti + (i == 1 ? 0 : 0.5));
+		}
+		out[15] = 1;
+		return out;
+	}
+
+	// -----------------------------------------------------------------------------------------------------------------
+	// Layer 3: text from saved data
+
+	/** Saved text drawn on the block (sign text): the line keys, the colour index key and the glow key. */
+	record TextDeclaration(String[] lines, String colorKey, String glowKey) {}
+
+	static TextDeclaration text(Block<?> block) {
+		if (block.entitySupplier == null) return null;
+		if (!(block.entitySupplier.get() instanceof net.minecraft.core.block.entity.TileEntitySign)) return null;
+		return new TextDeclaration(new String[] {"Text1", "Text2", "Text3", "Text4"}, "Color", "Glowing");
+	}
+
+	/** Records the block with saved text, keeping only the glyphs (block units). */
+	List<BlockEntityRecorder.Quad> recordText(Block<?> block, int meta, CompoundTag saved) {
+		List<BlockEntityRecorder.Quad> glyphs = new ArrayList<>();
+		for (BlockEntityRecorder.Quad q : record(block, meta, saved)) if (q.source().equals("font")) glyphs.add(q);
+		return glyphs;
+	}
+
+	private net.minecraft.client.render.font.FontRendererDefault fontRenderer;
+
+	net.minecraft.client.render.font.FontRendererDefault fontRenderer() {
+		if (fontRenderer == null) {
+			fontRenderer = new net.minecraft.client.render.font.FontRendererDefault();
+			fontRenderer.init();
+		}
+		return fontRenderer;
+	}
+
+	/** Font pages (GL texture id -> index) and their pack texture keys. */
+	private final Map<Integer, Integer> fontPages = new LinkedHashMap<>();
+	final List<String> fontPageKeys = new ArrayList<>();
+
+	/**
+	 * One character of BTA's default font: {@code [advance]} or {@code [advance, x0, x1, y0, y1, u0, u1, v0, v1, page]}:
+	 * the glyph rectangle relative to the pen (font units, y down) and its texture coordinates (0-16) at mesh corner
+	 * 0 and 1 of each axis (BTA draws corners (0,1) (1,1) (1,0) (0,0)), and the font page; null if the font can't
+	 * draw the character. Main thread.
+	 */
+	JsonArray fontChar(char c) {
+		var fr = fontRenderer();
+		var font = fr.getFont(); // the player's Font setting, as signs use it
+		if (!font.canRenderChar(c)) return null;
+		var tess = fr.getTessellator();
+		GLRenderer.pushFrame();
+		BlockEntityRecorder.start();
+		double advance;
+		List<BlockEntityRecorder.Quad> glyphs;
+		try {
+			GLRenderer.modelM4f().identity();
+			tess.startDrawing();
+			tess.setTexture(font.textureForChar(c));
+			advance = font.renderChar(tess, c, 0, 0, 0);
+			tess.draw();
+			glyphs = BlockEntityRecorder.stop();
+		} finally {
+			if (BlockEntityRecorder.isActive()) BlockEntityRecorder.stop();
+			GLRenderer.popFrame();
+		}
+		JsonArray out = new JsonArray();
+		out.add(round(advance));
+		if (glyphs.size() == 1) {
+			BlockEntityRecorder.Quad g = glyphs.get(0);
+			// recorded corners: 0 = mesh (0,1), 2 = mesh (1,0); written as x(0) x(1) y(0) y(1) u(0) u(1) v(0) v(1)
+			float[] p = g.xyz(), t = g.uv();
+			for (double v : new double[] {p[0], p[6], p[7], p[1], t[0] * 16, t[4] * 16, t[5] * 16, t[1] * 16}) out.add(round(v));
+			out.add(fontPage(g.glTexture()));
+		}
+		return out;
+	}
+
+	private int fontPage(int glTexture) {
+		return fontPages.computeIfAbsent(glTexture, id -> {
+			int index = fontPageKeys.size();
+			BufferedImage image = readTexture(id);
+			String path = "font/" + index;
+			fontPageKeys.add(PackExporter.NAMESPACE + ":block/te/" + path);
+			if (image != null) images.put("assets/" + PackExporter.NAMESPACE + "/textures/block/te/" + path + ".png", image);
+			return index;
+		});
+	}
+
+	/** BTA's chat colours (for colour codes in text), as hex. */
+	static JsonArray chatColors() {
+		JsonArray colors = new JsonArray();
+		for (var color : net.minecraft.client.util.helper.Colors.allChatColors) colors.add(String.format("#%06x", color.value & 0xFFFFFF));
+		return colors;
+	}
+
+	/**
+	 * The affine map from a text line's coordinates (font units: x along the line from the pen, y down) to block units
+	 * (row-major 3x3: x, y, translation per output coordinate), from corresponding glyph corners; null if they don't
+	 * fit within 1/1000 block.
+	 */
+	static double[] solveLine(List<double[]> from, List<double[]> to) {
+		double[][] ata = new double[3][3];
+		double[][] atb = new double[3][3];
+		for (int n = 0; n < from.size(); n++) {
+			double[] p = {from.get(n)[0], from.get(n)[1], 1};
+			for (int i = 0; i < 3; i++) {
+				for (int j = 0; j < 3; j++) ata[i][j] += p[i] * p[j];
+				for (int k = 0; k < 3; k++) atb[k][i] += p[i] * to.get(n)[k];
+			}
+		}
+		double[] m = new double[9];
+		for (int k = 0; k < 3; k++) {
+			double[][] a = new double[3][4];
+			for (int i = 0; i < 3; i++) {
+				System.arraycopy(ata[i], 0, a[i], 0, 3);
+				a[i][3] = atb[k][i];
+			}
+			for (int col = 0; col < 3; col++) {
+				int pivot = col;
+				for (int r = col + 1; r < 3; r++) if (Math.abs(a[r][col]) > Math.abs(a[pivot][col])) pivot = r;
+				if (Math.abs(a[pivot][col]) < 1e-12) return null;
+				double[] t = a[col]; a[col] = a[pivot]; a[pivot] = t;
+				for (int r = 0; r < 3; r++) {
+					if (r == col) continue;
+					double f = a[r][col] / a[col][col];
+					for (int c = col; c < 4; c++) a[r][c] -= f * a[col][c];
+				}
+			}
+			for (int i = 0; i < 3; i++) m[k * 3 + i] = a[i][3] / a[i][i];
+		}
+		for (int n = 0; n < from.size(); n++) {
+			for (int k = 0; k < 3; k++) {
+				double v = m[k * 3] * from.get(n)[0] + m[k * 3 + 1] * from.get(n)[1] + m[k * 3 + 2];
+				if (Math.abs(v - to.get(n)[k]) > 0.001) return null;
+			}
+		}
+		return m;
+	}
+
+	/** A line map (block units) turned by a variant's {@code y} around the block's vertical centre line. */
+	static float[] turnLine(double[] m, float y) {
+		double r = Math.toRadians(y), cos = Math.cos(r), sin = Math.sin(r);
+		double[][] rot = {{cos, 0, -sin}, {0, 1, 0}, {sin, 0, cos}};
+		double[] centre = {0.5, 0, 0.5};
+		float[] out = new float[9];
+		for (int i = 0; i < 3; i++) {
+			double a = 0, b = 0, t = 0;
+			for (int k = 0; k < 3; k++) {
+				a += rot[i][k] * m[k * 3];
+				b += rot[i][k] * m[k * 3 + 1];
+				t += rot[i][k] * (m[k * 3 + 2] - centre[k]);
+			}
+			out[i * 3] = (float) a;
+			out[i * 3 + 1] = (float) b;
+			out[i * 3 + 2] = (float) (t + centre[i]);
+		}
+		return out;
+	}
+
+	// Layer 3: pixel images from saved data (flag patterns)
+
+	/**
+	 * A pixel image saved with the block, drawn on a surface of its look (a flag's pattern on its cloth): the
+	 * surfaces are the quads drawn with the image's texture, recorded for each value of {@code switchKey} (the flag's
+	 * mirroring).
+	 */
+	record PixelsDeclaration(String key, int width, int height, String switchKey) {}
+
+	static PixelsDeclaration pixels(Block<?> block) {
+		if (block.entitySupplier == null) return null;
+		if (!(block.entitySupplier.get() instanceof net.minecraft.core.block.entity.TileEntityFlag)) return null;
+		return new PixelsDeclaration("Colors", net.minecraft.core.block.entity.TileEntityFlag.CANVAS_WIDTH,
+				net.minecraft.core.block.entity.TileEntityFlag.CANVAS_HEIGHT, "Flip");
+	}
+
+	/**
+	 * The surfaces the image is drawn on (quads drawn with a texture BTA generated, i.e. not loaded from a file), as
+	 * {@code {"corners": [[x, y, z, u, v] x4]}} in block units, texture coordinates 0-1.
+	 */
+	JsonArray pixelSurfaces(Block<?> block, int meta, CompoundTag saved) {
+		JsonArray out = new JsonArray();
+		for (BlockEntityRecorder.Quad q : record(block, meta, saved)) {
+			if (!q.texture().startsWith("gl:")) continue;
+			JsonArray corners = new JsonArray();
+			for (int c = 0; c < 4; c++) {
+				JsonArray v = new JsonArray();
+				for (int k = 0; k < 3; k++) v.add(round(q.xyz()[c * 3 + k]));
+				v.add(round(q.uv()[c * 2]));
+				v.add(round(q.uv()[c * 2 + 1]));
+				corners.add(v);
+			}
+			JsonObject surface = new JsonObject();
+			surface.add("corners", corners);
+			out.add(surface);
+		}
+		return out;
+	}
+
+	/**
+	 * A flag pixel's colour by dye damage: BTA's flag colour, as it looks blended onto the white cloth (the pattern
+	 * is drawn with ONE_MINUS_SRC_COLOR, SRC_COLOR: c (1 - c) + cloth c, i.e. c (2 - c) on white).
+	 */
+	static JsonArray flagColors() {
+		JsonArray out = new JsonArray();
+		for (int d = 0; d < 16; d++) {
+			int argb = net.minecraft.client.util.helper.Colors.allFlagColors[net.minecraft.core.net.command.TextFormatting.get(15 - d).id].getARGB();
+			int rgb = 0;
+			for (int shift = 16; shift >= 0; shift -= 8) {
+				double c = (argb >> shift & 0xFF) / 255.0;
+				rgb |= channel(c * (2 - c)) << shift;
+			}
+			out.add(String.format("#%06x", rgb));
+		}
+		return out;
 	}
 
 	/** True if the block has a tile entity that BTA draws with a renderer. */

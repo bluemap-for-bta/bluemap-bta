@@ -117,6 +117,25 @@ public final class BlockEntitySpike {
 			}
 			all.add(key, byMeta);
 		}
+		// held items: how big are item looks?
+		{
+			List<String> lines = new ArrayList<>();
+			int total = 0, items = 0, max = 0;
+			for (var item : net.minecraft.core.item.Item.itemsList) {
+				if (item == null) continue;
+				try {
+					List<BlockEntityRecorder.Quad> q = LOOKS.recordItem(new net.minecraft.core.item.ItemStack(item));
+					items++;
+					total += q.size();
+					max = Math.max(max, q.size());
+					lines.add(item.namespaceID + " " + q.size() + " " + textures(q) + bounds(q));
+				} catch (Throwable t) {
+					lines.add(item.namespaceID + " ERROR " + t);
+				}
+			}
+			lines.add(0, "items " + items + " quads " + total + " max " + max);
+			Files.writeString(out.resolve("items.txt"), String.join("\n", lines) + "\n");
+		}
 		Files.writeString(out.resolve("recordings.json"), new GsonBuilder().setPrettyPrinting().create().toJson(all));
 		Files.writeString(out.resolve("summary.txt"), String.join("\n", summary) + "\n");
 		for (Map.Entry<Integer, BufferedImage> e : pixels.entrySet()) {

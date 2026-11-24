@@ -67,7 +67,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 18;
+	private static final int FORMAT = 23;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -161,6 +161,29 @@ public final class PackExporter {
 		while (System.nanoTime() < deadline) {
 			if (blockIndex < blocks.size()) {
 				stepBlock(blocks.get(blockIndex));
+				continue;
+			}
+			// the font (for text on signs)
+			if (fontWork != null && !fontWork.isEmpty()) {
+				Runnable font = fontWork.poll();
+				try {
+					font.run();
+				} catch (Throwable t) {
+					String warning = "recording the font failed: " + t;
+					if (!warnings.contains(warning)) warnings.add(warning);
+					fontWork.clear();
+				}
+				continue;
+			}
+			// item looks (for statues' held items), one recording per step
+			if (itemWork != null && !itemWork.isEmpty()) {
+				Runnable item = itemWork.poll();
+				try {
+					item.run();
+				} catch (Throwable t) {
+					String warning = "recording an item look failed: " + t;
+					if (!warnings.contains(warning)) warnings.add(warning);
+				}
 				continue;
 			}
 			// second pass: blocks whose look depends on their neighbours (all blocks' models must be known)
@@ -258,9 +281,28 @@ public final class PackExporter {
 				current = new BlockExport(colors.getDispatch(block));
 				current.hasBlockEntity = BlockEntityLooks.hasRenderer(block);
 				if (current.hasBlockEntity) current.fields = BlockEntityLooks.fields(block);
+				if (current.hasBlockEntity) current.attachments = BlockEntityLooks.attachments(block);
+				if (!current.attachments.isEmpty()) queueItemLooks();
+				if (current.hasBlockEntity) current.text = BlockEntityLooks.text(block);
+				if (current.text != null) queueFont();
+				if (current.hasBlockEntity) current.pixels = BlockEntityLooks.pixels(block);
 			}
-			exportMeta(current, block, model, meta);
-			if (++meta < META_VALUES) return;
+			// saved-field recordings (layer 2) are queued and done one per step, so they don't add up to a hitch
+			if (!current.fieldWork.isEmpty()) {
+				try {
+					current.fieldWork.poll().run();
+				} catch (Throwable t) {
+					warnings.add(key + ": recording saved fields failed: " + t);
+					BlueMapClient.LOGGER.warn("BlueMap for BTA: recording the saved fields of {} failed", key, t);
+					current.fields = List.of();
+					current.fieldWork.clear();
+				}
+				return;
+			}
+			if (meta < META_VALUES) {
+				exportMeta(current, block, model, meta);
+				if (++meta < META_VALUES || !current.fieldWork.isEmpty()) return;
+			}
 			current.cullsIdentical = cullsIdentical(block, model);
 			shapes.recordMetaClasses(block, current.lookClassByMeta());
 			if (!shapes.addIfDependent(block, model, current)) finishBlock(block, current, null);
@@ -297,6 +339,9 @@ public final class PackExporter {
 			blockState = fieldBlockState(modelBase, export);
 			addBlockEntityRule(key, export);
 		}
+		if (variantsOverride == null && !export.attachments.isEmpty()) addAttachmentRules(key, export);
+		if (variantsOverride == null && export.text != null) addTextRule(key, export);
+		if (variantsOverride == null && export.pixels != null && export.pixelSurfaces.size() > 0) addPixelsRule(key, export);
 		files.put("assets/" + id.namespace() + "/blockstates/" + id.value() + ".json", GSON.toJson(blockState));
 		for (int i = 0; i < export.models.size(); i++) {
 			files.put("assets/" + NAMESPACE + "/models/extracted/" + id.namespace() + "/" + id.value() + "/" + i + ".json",
@@ -345,7 +390,22 @@ public final class PackExporter {
 		texts.put("assets/minecraft/blockProperties.json", GSON.toJson(blockProperties));
 		JsonObject neighbours = shapes.table();
 		if (neighbours.size() > 0) texts.put("assets/minecraft/btaNeighbours.json", GSON.toJson(neighbours));
+		for (Map.Entry<String, JsonArray> e : attachmentRules.entrySet()) {
+			JsonObject rule = blockEntityRules.has(e.getKey()) ? blockEntityRules.getAsJsonObject(e.getKey()) : new JsonObject();
+			for (var a : e.getValue()) if (!a.getAsJsonObject().has("type")) a.getAsJsonObject().add("models", itemModels);
+			rule.add("attachments", e.getValue());
+			blockEntityRules.add(e.getKey(), rule);
+		}
 		if (blockEntityRules.size() > 0) texts.put("assets/minecraft/btaBlockEntities.json", GSON.toJson(blockEntityRules));
+		if (fontChars.size() > 0) {
+			JsonObject font = new JsonObject();
+			JsonArray pages = new JsonArray();
+			for (String page : blockEntityLooks.fontPageKeys) pages.add(page);
+			font.add("pages", pages);
+			font.add("chatColors", BlockEntityLooks.chatColors());
+			font.add("chars", fontChars);
+			texts.put("assets/minecraft/btaFont.json", GSON.toJson(font));
+		}
 		long renderMillis = System.currentTimeMillis() - startTime;
 		int exported = exportedKeys.size();
 
@@ -408,6 +468,18 @@ public final class PackExporter {
 		boolean[] additive;
 		/** By base model (the default look's index): model index per combination of the changing fields' values. */
 		final Map<Integer, Map<Map<String, String>, Integer>> fieldModels = new HashMap<>();
+		/** Models attached by saved data (a statue's held item), and their transforms by base model and properties. */
+		List<BlockEntityLooks.Attachment> attachments = List.of();
+		final Map<Integer, Map<Map<String, String>, double[]>> attachmentTransforms = new HashMap<>();
+		/** Saved text drawn on the block (layer 3), its line maps by base model, and its colours by colour index. */
+		BlockEntityLooks.TextDeclaration text;
+		final Map<Integer, double[][]> textLines = new HashMap<>();
+		final String[] textColors = new String[16], glowColors = new String[16];
+		/** A pixel image drawn from saved data (flag pattern), and its surfaces by switch value ("1"/"0"). */
+		BlockEntityLooks.PixelsDeclaration pixels;
+		final JsonObject pixelSurfaces = new JsonObject();
+		/** Queued saved-field recordings, one per export step. */
+		final Deque<Runnable> fieldWork = new ArrayDeque<>();
 		/** Field values ({@code property=value}) whose recording failed: left out, so the map shows the default. */
 		final Set<String> failedValues = new HashSet<>();
 		/** By base model: parts added for an additive field's value, per combination of the changing fields. */
@@ -448,7 +520,27 @@ public final class PackExporter {
 		}
 	}
 
-	record FieldPart(Map<String, String> combination, String property, String value, int modelIndex) {}
+	record FieldPart(Map<String, String> combination, String property, String value, String model) {}
+
+	/**
+	 * Part models (layer 2 additions such as armour or sign pictures) are often the same for several blocks (all stone
+	 * statues wear the same armour): they are stored once, under {@code bluemap-bta:extracted/shared/<n>}.
+	 */
+	private final Map<String, String> sharedModels = new HashMap<>();
+
+	private String sharedModel(JsonArray quads) {
+		JsonObject model = new JsonObject();
+		model.add("textures", new JsonObject());
+		model.addProperty("ambientocclusion", false);
+		model.add("quads", quads);
+		String json = GSON.toJson(model);
+		return sharedModels.computeIfAbsent(json, j -> {
+			String path = NAMESPACE + ":extracted/shared/" + sharedModels.size();
+			files.put("assets/" + NAMESPACE + "/models/extracted/shared/" + sharedModels.size() + ".json", j);
+			modelCount++;
+			return path;
+		});
+	}
 
 	/**
 	 * Layer 2: records the look for each value of the block's saved fields, for a meta value that got a new model.
@@ -459,61 +551,89 @@ public final class PackExporter {
 	private void recordFields(BlockExport export, Block<?> block, BlockModel<?> model, int meta, List<Face> faces,
 							  int[] tints, int baseIndex, JsonArray baseQuads) {
 		List<BlockEntityLooks.Field> fields = export.fields;
-		if (export.additive == null) {
-			export.additive = new boolean[fields.size()];
-			for (int f = 0; f < fields.size(); f++) {
-				boolean additive = true;
-				for (BlockEntityLooks.Value v : fields.get(f).values()) {
-					if (v.text().equals(fields.get(f).defaultValue())) continue;
-					JsonArray with = recordValue(export, block, meta, only(fields.size(), f, v), fields.get(f).property() + "=" + v.text());
-					if (with != null && BlockEntityLooks.added(baseQuads, with) == null) {
-						additive = false;
-						break;
-					}
-				}
-				export.additive[f] = additive;
-			}
-		}
-		// combinations of the changing fields' values (null: default)
-		List<BlockEntityLooks.Value[]> combinations = new ArrayList<>();
-		combinations.add(new BlockEntityLooks.Value[fields.size()]);
-		for (int f = 0; f < fields.size(); f++) {
-			if (export.additive[f]) continue;
-			List<BlockEntityLooks.Value[]> next = new ArrayList<>();
-			for (BlockEntityLooks.Value[] c : combinations) {
-				for (BlockEntityLooks.Value v : fields.get(f).values()) {
-					BlockEntityLooks.Value[] d = c.clone();
-					d[f] = v.text().equals(fields.get(f).defaultValue()) ? null : v;
-					next.add(d);
-				}
-			}
-			combinations = next;
-		}
 		Map<Map<String, String>, Integer> models = export.fieldModels.computeIfAbsent(baseIndex, k -> new LinkedHashMap<>());
 		List<FieldPart> parts = export.fieldParts.computeIfAbsent(baseIndex, k -> new ArrayList<>());
-		for (BlockEntityLooks.Value[] c : combinations) {
-			Map<String, String> properties = new LinkedHashMap<>();
-			boolean isDefault = true;
+		Deque<Runnable> work = export.fieldWork;
+		if (export.additive == null) {
+			// first: is each field additive? (one recording per value until one isn't)
+			export.additive = new boolean[fields.size()];
+			Arrays.fill(export.additive, true);
 			for (int f = 0; f < fields.size(); f++) {
-				if (export.additive[f]) continue;
-				properties.put(fields.get(f).property(), c[f] == null ? fields.get(f).defaultValue() : c[f].text());
-				isDefault &= c[f] == null;
-			}
-			JsonArray quads = isDefault ? baseQuads : recordValue(export, block, meta, Arrays.asList(c), properties.toString());
-			if (quads == null) continue;
-			models.put(properties, isDefault ? baseIndex : modelIndex(export, block, model, meta, faces, false, tints, quads));
-			for (int f = 0; f < fields.size(); f++) {
-				if (!export.additive[f]) continue;
+				int field = f;
 				for (BlockEntityLooks.Value v : fields.get(f).values()) {
 					if (v.text().equals(fields.get(f).defaultValue())) continue;
-					BlockEntityLooks.Value[] d = c.clone();
-					d[f] = v;
-					JsonArray with = recordValue(export, block, meta, Arrays.asList(d), fields.get(f).property() + "=" + v.text());
-					JsonArray added = with == null ? null : BlockEntityLooks.added(quads, with);
-					if (added == null || added.isEmpty()) continue;
-					parts.add(new FieldPart(properties, fields.get(f).property(), v.text(),
-							modelIndex(export, block, model, meta, List.of(), false, new int[0], added)));
+					work.add(() -> {
+						if (!export.additive[field]) return;
+						JsonArray with = recordValue(export, block, meta, only(fields.size(), field, v), fields.get(field).property() + "=" + v.text());
+						if (with != null && BlockEntityLooks.added(baseQuads, with) == null) export.additive[field] = false;
+					});
 				}
+			}
+		}
+		work.add(() -> {
+			// combinations of the changing fields' values (null: default)
+			List<BlockEntityLooks.Value[]> combinations = new ArrayList<>();
+			combinations.add(new BlockEntityLooks.Value[fields.size()]);
+			for (int f = 0; f < fields.size(); f++) {
+				if (export.additive[f]) continue;
+				List<BlockEntityLooks.Value[]> next = new ArrayList<>();
+				for (BlockEntityLooks.Value[] c : combinations) {
+					for (BlockEntityLooks.Value v : fields.get(f).values()) {
+						BlockEntityLooks.Value[] d = c.clone();
+						d[f] = v.text().equals(fields.get(f).defaultValue()) ? null : v;
+						next.add(d);
+					}
+				}
+				combinations = next;
+			}
+			for (BlockEntityLooks.Value[] c : combinations) work.add(() -> recordCombination(export, block, model, meta, faces, tints, baseIndex, baseQuads, c, models, parts));
+		});
+	}
+
+	/** One combination of the changing fields: its model, then (queued) the additive fields' parts on top of it. */
+	private void recordCombination(BlockExport export, Block<?> block, BlockModel<?> model, int meta, List<Face> faces, int[] tints,
+								   int baseIndex, JsonArray baseQuads, BlockEntityLooks.Value[] c,
+								   Map<Map<String, String>, Integer> models, List<FieldPart> parts) {
+		List<BlockEntityLooks.Field> fields = export.fields;
+		Map<String, String> properties = new LinkedHashMap<>();
+		boolean isDefault = true;
+		for (int f = 0; f < fields.size(); f++) {
+			if (export.additive[f]) continue;
+			properties.put(fields.get(f).property(), c[f] == null ? fields.get(f).defaultValue() : c[f].text());
+			isDefault &= c[f] == null;
+		}
+		JsonArray quads = isDefault ? baseQuads : recordValue(export, block, meta, Arrays.asList(c), properties.toString());
+		if (quads == null) return;
+		models.put(properties, isDefault ? baseIndex : modelIndex(export, block, model, meta, faces, false, tints, quads));
+		for (BlockEntityLooks.Attachment attachment : export.attachments) {
+			export.fieldWork.addFirst(() -> {
+				List<BlockEntityLooks.Value> values = new ArrayList<>(Arrays.asList(c));
+				values.add(attachment.probe());
+				JsonArray with = recordValue(export, block, meta, values, attachment.path() + " probe");
+				JsonArray added = with == null ? null : BlockEntityLooks.added(quads, with);
+				if (probeQuads == null) probeQuads = blockEntityLooks.itemQuads(attachment.probeStack());
+				double[] transform = added == null ? null : BlockEntityLooks.solveAffine(probeQuads, added);
+				if (transform == null) {
+					String warning = block.namespaceId() + ": no transform found for " + attachment.path() + " at " + properties;
+					if (!warnings.contains(warning)) warnings.add(warning);
+					return;
+				}
+				export.attachmentTransforms.computeIfAbsent(baseIndex, k -> new LinkedHashMap<>()).put(properties, transform);
+			});
+		}
+		for (int f = 0; f < fields.size(); f++) {
+			if (!export.additive[f]) continue;
+			int field = f;
+			for (BlockEntityLooks.Value v : fields.get(f).values()) {
+				if (v.text().equals(fields.get(f).defaultValue())) continue;
+				export.fieldWork.addFirst(() -> {
+					BlockEntityLooks.Value[] d = c.clone();
+					d[field] = v;
+					JsonArray with = recordValue(export, block, meta, Arrays.asList(d), fields.get(field).property() + "=" + v.text());
+					JsonArray added = with == null ? null : BlockEntityLooks.added(quads, with);
+					if (added == null || added.isEmpty()) return;
+					parts.add(new FieldPart(properties, fields.get(field).property(), v.text(), sharedModel(added)));
+				});
 			}
 		}
 	}
@@ -523,7 +643,7 @@ public final class PackExporter {
 		try {
 			return blockEntityLooks.recordWith(block, meta, values);
 		} catch (Throwable t) {
-			for (int f = 0; f < values.size(); f++) {
+			for (int f = 0; f < values.size() && f < export.fields.size(); f++) {
 				if (values.get(f) != null) export.failedValues.add(export.fields.get(f).property() + "=" + values.get(f).text());
 			}
 			String warning = block.namespaceId() + ": recording " + what + " failed: " + t;
@@ -556,7 +676,7 @@ public final class PackExporter {
 				multipart.add(part(metas.toString(), model.getKey(), null, null, modelBase + "/" + model.getValue(), y));
 			}
 			for (FieldPart p : export.fieldParts.getOrDefault(index, List.of())) {
-				multipart.add(part(metas.toString(), p.combination(), p.property(), p.value(), modelBase + "/" + p.modelIndex(), y));
+				multipart.add(part(metas.toString(), p.combination(), p.property(), p.value(), p.model(), y));
 			}
 		}
 		JsonObject blockState = new JsonObject();
@@ -580,6 +700,218 @@ public final class PackExporter {
 
 	/** {@code btaBlockEntities.json} entries: which saved fields the map reads, and the values the export recorded. */
 	private final JsonObject blockEntityRules = new JsonObject();
+
+	/** The stone block's look in the hand frame, to find hand transforms. */
+	private JsonArray probeQuads;
+	/** Item looks as statues hold them: model by {@code <item id>} or {@code <item id>/<damage>} (if that looks different). */
+	private final JsonObject itemModels = new JsonObject();
+	private Deque<Runnable> itemWork;
+	/** Attachments by block, written into {@code btaBlockEntities.json} once the item looks are done. */
+	private final Map<String, JsonArray> attachmentRules = new LinkedHashMap<>();
+
+	/** BTA's default font for text on the map: glyphs by character code (see {@link BlockEntityLooks#fontChar}). */
+	private final JsonObject fontChars = new JsonObject();
+	private Deque<Runnable> fontWork;
+
+	/** Queues recording the font (once per export), 256 characters per step. */
+	private void queueFont() {
+		if (fontWork != null) return;
+		fontWork = new ArrayDeque<>();
+		for (int start = 0; start < 0xFFFF; start += 256) {
+			int from = start;
+			fontWork.add(() -> {
+				for (int c = from; c < Math.min(from + 256, 0xFFFF); c++) { // BTA's character table ends before 0xFFFF
+					JsonArray glyph = blockEntityLooks.fontChar((char) c);
+					if (glyph != null) fontChars.add(Integer.toString(c), glyph);
+				}
+			});
+		}
+	}
+
+	/**
+	 * Where the block's text lines sit for a base look: each line is recorded with an "A" and the glyph's corners
+	 * matched to the font's (BTA centres a line at minus half its width, rounded up then halved as an integer). The
+	 * text colours (by saved colour index, plain and glowing) are recorded once per block.
+	 */
+	private void queueTextLines(BlockExport export, Block<?> block, int meta, int index) {
+		BlockEntityLooks.TextDeclaration text = export.text;
+		double[][] lines = new double[text.lines().length][];
+		export.textLines.put(index, lines);
+		for (int k = 0; k < lines.length; k++) {
+			int line = k;
+			export.fieldWork.add(() -> {
+				com.mojang.nbt.tags.CompoundTag tag = new com.mojang.nbt.tags.CompoundTag();
+				tag.putString(text.lines()[line], "A");
+				List<BlockEntityRecorder.Quad> glyphs = blockEntityLooks.recordText(block, meta, tag);
+				JsonArray a = blockEntityLooks.fontChar('A');
+				if (glyphs.size() != 1 || a == null || a.size() < 10) {
+					warnings.add(block.namespaceId() + ": text line " + (line + 1) + " not found (" + glyphs.size() + " glyphs)");
+					return;
+				}
+				double advance = a.get(0).getAsDouble();
+				int penX = -((int) Math.ceil(advance) / 2);
+				double[] x = {a.get(1).getAsDouble(), a.get(2).getAsDouble()}, y = {a.get(3).getAsDouble(), a.get(4).getAsDouble()};
+				int[][] mesh = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+				List<double[]> from = new ArrayList<>(), to = new ArrayList<>();
+				float[] p = glyphs.get(0).xyz();
+				for (int c = 0; c < 4; c++) {
+					from.add(new double[] {penX + x[mesh[c][0]], y[mesh[c][1]]});
+					to.add(new double[] {p[c * 3], p[c * 3 + 1], p[c * 3 + 2]});
+				}
+				lines[line] = BlockEntityLooks.solveLine(from, to);
+				if (lines[line] == null) warnings.add(block.namespaceId() + ": text line " + (line + 1) + " doesn't map to the sign");
+			});
+		}
+		if (export.textColors[0] != null) return;
+		for (int i = 0; i < 32; i++) {
+			int color = i & 15;
+			boolean glow = i >= 16;
+			export.fieldWork.add(() -> {
+				com.mojang.nbt.tags.CompoundTag tag = new com.mojang.nbt.tags.CompoundTag();
+				tag.putString(text.lines()[0], "A");
+				tag.putInt(text.colorKey(), color);
+				tag.putBoolean(text.glowKey(), glow);
+				List<BlockEntityRecorder.Quad> glyphs = blockEntityLooks.recordText(block, meta, tag);
+				String hex = glyphs.isEmpty() ? "#000000" : String.format("#%06x", glyphs.get(0).argb() & 0xFFFFFF);
+				(glow ? export.glowColors : export.textColors)[color] = hex;
+			});
+		}
+	}
+
+	/** A plain white texture (coloured per quad), e.g. for flag pattern pixels. */
+	static final String WHITE_TEXTURE = NAMESPACE + ":block/te/white";
+
+	private void addPixelsRule(String key, BlockExport export) {
+		BlockEntityLooks.PixelsDeclaration pixels = export.pixels;
+		JsonObject rule = new JsonObject();
+		rule.addProperty("type", "pixels");
+		rule.addProperty("path", pixels.key());
+		rule.addProperty("width", pixels.width());
+		rule.addProperty("height", pixels.height());
+		rule.addProperty("bits", 2);
+		rule.addProperty("paletteList", "Items");
+		rule.addProperty("paletteSlotKey", "Slot");
+		rule.addProperty("paletteIdKey", "id");
+		rule.addProperty("paletteDamageKey", "Damage");
+		rule.addProperty("paletteItem", net.minecraft.core.item.Items.DYE.id);
+		rule.add("colors", BlockEntityLooks.flagColors());
+		rule.addProperty("texture", WHITE_TEXTURE);
+		rule.addProperty("switchPath", pixels.switchKey());
+		rule.addProperty("switchDefault", "0"); // BTA reads a missing Flip as false
+		rule.add("surfaces", export.pixelSurfaces);
+		attachmentRules.computeIfAbsent(key, k -> new JsonArray()).add(rule);
+		if (!images.containsKey("assets/" + NAMESPACE + "/textures/block/te/white.png")) {
+			BufferedImage white = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+			for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) white.setRGB(x, y, 0xFFFFFFFF);
+			images.put("assets/" + NAMESPACE + "/textures/block/te/white.png", white);
+		}
+	}
+
+	private void addTextRule(String key, BlockExport export) {
+		BlockEntityLooks.TextDeclaration text = export.text;
+		JsonArray transforms = new JsonArray();
+		Set<String> done = new HashSet<>();
+		for (int meta = 0; meta < META_VALUES; meta++) {
+			int index = export.modelIndexByMeta[meta];
+			float y = export.yRotationByMeta[meta];
+			double[][] lines = export.textLines.get(index);
+			if (lines == null || !done.add(index + "|" + y)) continue;
+			StringBuilder metas = new StringBuilder();
+			for (int m = 0; m < META_VALUES; m++) {
+				if (export.modelIndexByMeta[m] == index && export.yRotationByMeta[m] == y) metas.append(metas.length() == 0 ? "" : "|").append(m);
+			}
+			JsonArray lineMaps = new JsonArray();
+			for (double[] line : lines) {
+				if (line == null) {
+					lineMaps.add(com.google.gson.JsonNull.INSTANCE);
+					continue;
+				}
+				JsonArray matrix = new JsonArray();
+				for (float v : BlockEntityLooks.turnLine(line, y)) matrix.add(Math.round(v * 1e7) / 1e7);
+				lineMaps.add(matrix);
+			}
+			JsonObject when = new JsonObject();
+			when.addProperty("meta", metas.toString());
+			JsonObject transform = new JsonObject();
+			transform.add("when", when);
+			transform.add("lines", lineMaps);
+			transforms.add(transform);
+		}
+		if (transforms.isEmpty()) return;
+		JsonObject rule = new JsonObject();
+		rule.addProperty("type", "text");
+		JsonArray lineKeys = new JsonArray();
+		for (String line : text.lines()) lineKeys.add(line);
+		rule.add("lines", lineKeys);
+		rule.addProperty("colorPath", text.colorKey());
+		rule.addProperty("glowPath", text.glowKey());
+		JsonArray colors = new JsonArray(), glows = new JsonArray();
+		for (int i = 0; i < 16; i++) {
+			colors.add(export.textColors[i] == null ? "#000000" : export.textColors[i]);
+			glows.add(export.glowColors[i] == null ? "#ffffff" : export.glowColors[i]);
+		}
+		rule.add("colors", colors);
+		rule.add("glowColors", glows);
+		rule.add("transforms", transforms);
+		attachmentRules.computeIfAbsent(key, k -> new JsonArray()).add(rule);
+	}
+
+	/** Queues recording every item's look (once per export), damage 0-15, one recording per step. */
+	private void queueItemLooks() {
+		if (itemWork != null) return;
+		itemWork = new ArrayDeque<>();
+		for (net.minecraft.core.item.Item item : net.minecraft.core.item.Item.itemsList) {
+			if (item == null) continue;
+			String[] first = new String[1];
+			for (int damage = 0; damage < 16; damage++) {
+				int d = damage;
+				itemWork.add(() -> {
+					if (d > 0 && first[0] == null) return; // damage 0 failed: skip the item
+					JsonArray quads = blockEntityLooks.itemQuads(new net.minecraft.core.item.ItemStack(item, 1, d));
+					if (quads.isEmpty()) return;
+					String look = BlockEntityLooks.lookKey(quads);
+					if (d == 0) first[0] = look;
+					else if (look.equals(first[0])) return;
+					itemModels.addProperty(d == 0 ? Integer.toString(item.id) : item.id + "/" + d, sharedModel(quads));
+				});
+			}
+		}
+	}
+
+	private void addAttachmentRules(String key, BlockExport export) {
+		JsonArray attachments = new JsonArray();
+		for (BlockEntityLooks.Attachment attachment : export.attachments) {
+			JsonArray transforms = new JsonArray();
+			Set<String> done = new HashSet<>();
+			for (int meta = 0; meta < META_VALUES; meta++) {
+				int index = export.modelIndexByMeta[meta];
+				float y = export.yRotationByMeta[meta];
+				if (!done.add(index + "|" + y)) continue;
+				StringBuilder metas = new StringBuilder();
+				for (int m = 0; m < META_VALUES; m++) {
+					if (export.modelIndexByMeta[m] == index && export.yRotationByMeta[m] == y) metas.append(metas.length() == 0 ? "" : "|").append(m);
+				}
+				for (Map.Entry<Map<String, String>, double[]> t : export.attachmentTransforms.getOrDefault(index, Map.of()).entrySet()) {
+					JsonObject when = new JsonObject();
+					when.addProperty("meta", metas.toString());
+					t.getKey().forEach(when::addProperty);
+					JsonArray matrix = new JsonArray();
+					for (float v : BlockEntityLooks.blockMatrix(t.getValue(), y)) matrix.add(Math.round(v * 1e6) / 1e6);
+					JsonObject transform = new JsonObject();
+					transform.add("when", when);
+					transform.add("matrix", matrix);
+					transforms.add(transform);
+				}
+			}
+			if (transforms.isEmpty()) continue;
+			JsonObject a = new JsonObject();
+			a.addProperty("path", attachment.path());
+			a.addProperty("variantPath", attachment.variantPath());
+			a.add("transforms", transforms);
+			attachments.add(a);
+		}
+		if (!attachments.isEmpty()) attachmentRules.computeIfAbsent(key, k -> new JsonArray()).addAll(attachments);
+	}
 
 	private void addBlockEntityRule(String key, BlockExport export) {
 		JsonArray fields = new JsonArray();
@@ -654,6 +986,16 @@ public final class PackExporter {
 		export.modelIndexByMeta[meta] = index;
 		if (faces.isEmpty() && blockEntityQuads != null && !blockEntityQuads.isEmpty())
 			export.blockEntityLooks.add(Map.entry(blockEntityQuads, index));
+		if (export.text != null && blockEntityQuads != null && !export.textLines.containsKey(index)) queueTextLines(export, block, meta, index);
+		if (export.pixels != null && blockEntityQuads != null && export.pixelSurfaces.size() == 0) {
+			for (boolean on : new boolean[] {true, false}) {
+				export.fieldWork.add(() -> {
+					com.mojang.nbt.tags.CompoundTag tag = new com.mojang.nbt.tags.CompoundTag();
+					tag.putBoolean(export.pixels.switchKey(), on);
+					export.pixelSurfaces.add(on ? "1" : "0", blockEntityLooks.pixelSurfaces(block, meta, tag));
+				});
+			}
+		}
 		if (!export.fields.isEmpty() && blockEntityQuads != null && !export.fieldModels.containsKey(index)) {
 			try {
 				recordFields(export, block, model, meta, faces, tints, index, blockEntityQuads);
@@ -1321,6 +1663,8 @@ public final class PackExporter {
 			digest.update(("biome water " + GameSettings.BIOME_WATER.value + "\n").getBytes(StandardCharsets.UTF_8));
 			// leaves shade their neighbours only with Tree Shadows on
 			digest.update(("tree shadows " + GameSettings.TREE_SHADOWS.value + "\n").getBytes(StandardCharsets.UTF_8));
+			// sign text is drawn with the player's font choice
+			digest.update(("font " + GameSettings.FONT.value.getClass().getName() + " " + GameSettings.FONT.value + "\n").getBytes(StandardCharsets.UTF_8));
 			// tile entity textures (signs, statues, ...) aren't in the block atlas: texture packs count by name
 			for (TexturePack pack : Minecraft.getMinecraft().texturePackList.selectedTexturePacks())
 				digest.update(("texture pack " + pack.fileName + "\n").getBytes(StandardCharsets.UTF_8));
