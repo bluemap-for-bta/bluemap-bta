@@ -66,7 +66,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 15;
+	private static final int FORMAT = 16;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -292,8 +292,7 @@ public final class PackExporter {
 
 		export.writeColors(key, blockColors);
 		JsonObject props = new JsonObject();
-		// BTA darkens corners next to solid blocks only (Block.solid(); not glass, leaves, slabs, ...)
-		props.addProperty("occluding", block.solid());
+		addOcclusion(props, block);
 		if (export.randomOffset) props.addProperty("randomOffset", true);
 		if (export.cullsIdentical) props.addProperty("cullingIdentical", true);
 		blockProperties.add(key, props);
@@ -417,7 +416,7 @@ public final class PackExporter {
 		// Most meta values of a block look the same: if this one renders exactly like an earlier one (faces, which
 		// of them are tinted, particle texture, shading), reuse its model instead of building it again
 		IconCoordinate particle = particleTexture(model, meta, faces);
-		boolean ao = receivesAmbientOcclusion(block, meta);
+		boolean ao = receivesAmbientOcclusion(block, model, meta);
 		String renderKey = renderKey(faces, tints, particle, ao);
 		Integer known = export.modelIndexByRender.get(renderKey);
 		if (known != null) {
@@ -496,8 +495,7 @@ public final class PackExporter {
 			IconCoordinate particle = particleTexture(model, meta, faces);
 			if (particle != null) textures.addProperty("particle", texturePath(particle));
 			modelJson.add("textures", textures);
-			// BTA only shades the corners of a block's faces if its occlusion strength is above 0 (opaque cubes)
-			if (!receivesAmbientOcclusion(block, meta)) modelJson.addProperty("ambientocclusion", false);
+			if (!receivesAmbientOcclusion(block, model, meta)) modelJson.addProperty("ambientocclusion", false);
 			modelJson.add("quads", quads);
 			String text = GSON.toJson(modelJson);
 			Integer index = modelIndex.get(text);
@@ -633,7 +631,7 @@ public final class PackExporter {
 		if (tint >= 0) blockColors.addProperty(key, function != null ? function : hex(tint));
 		JsonObject props = new JsonObject();
 		props.addProperty("fluid", fluidGroup(block));
-		props.addProperty("occluding", block.solid());
+		addOcclusion(props, block);
 		blockProperties.add(key, props);
 	}
 
@@ -643,10 +641,73 @@ public final class PackExporter {
 		return fluidGroups.computeIfAbsent(block.getMaterial(), material -> block.namespaceId().toString());
 	}
 
-	private boolean receivesAmbientOcclusion(Block<?> block, int meta) {
+	/**
+	 * How strongly the block shades the corners of its neighbours' faces, BTA's own value (1 for opaque cubes, 0.8
+	 * for leaves with Tree Shadows on, 0 for glass, ...): {@code occluding}, and {@code occlusionStrength} if partial.
+	 */
+	private void addOcclusion(JsonObject props, Block<?> block) {
 		world.clear();
-		world.set(POSITIONS[0][0], POSITIONS[0][1], POSITIONS[0][2], block, meta);
-		return block.getAmbientOcclusionStrength(world, new TilePos(POSITIONS[0][0], POSITIONS[0][1], POSITIONS[0][2])) > 0;
+		world.set(POSITIONS[0][0], POSITIONS[0][1], POSITIONS[0][2], block, 0);
+		float strength = block.getAmbientOcclusionStrength(world, new TilePos(POSITIONS[0][0], POSITIONS[0][1], POSITIONS[0][2]));
+		props.addProperty("occluding", strength > 0);
+		if (strength > 0 && strength < 1) props.addProperty("occlusionStrength", strength);
+	}
+
+	/** The edge neighbours of a block: shading corners without covering (and hiding) any face. */
+	private static final int[][] EDGE_NEIGHBOURS = {
+			{1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0}, {1, 0, 1}, {-1, 0, 1},
+			{1, 0, -1}, {-1, 0, -1}, {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}};
+	private final FakeWorld aoAlone = new FakeWorld(), aoShaded = new FakeWorld();
+
+	/**
+	 * Whether BTA shades the corners of this block's faces next to opaque blocks: drawn alone and with stone at its
+	 * edges, with BTA's ambient occlusion on; shaded if any corner gets darker. (Most blocks are; light sources and
+	 * some models aren't.) Two separate worlds, because BTA's lighting cache only resets when the world changes.
+	 */
+	private boolean receivesAmbientOcclusion(Block<?> block, BlockModel<?> model, int meta) {
+		int[] at = POSITIONS[0];
+		aoAlone.clear();
+		aoAlone.set(at[0], at[1], at[2], block, meta);
+		aoShaded.clear();
+		aoShaded.set(at[0], at[1], at[2], block, meta);
+		for (int[] d : EDGE_NEIGHBOURS) aoShaded.set(at[0] + d[0], at[1] + d[1], at[2] + d[2], Blocks.STONE, 0);
+		Boolean setting = GameSettings.AMBIENT_OCCLUSION.value;
+		GameSettings.AMBIENT_OCCLUSION.value = true;
+		try {
+			List<RecordingTessellator.Vertex> alone = renderVertices(model, aoAlone, at);
+			List<RecordingTessellator.Vertex> shaded = renderVertices(model, aoShaded, at);
+			if (alone.size() == shaded.size()) {
+				for (int i = 0; i < alone.size(); i++) {
+					if (brightness(shaded.get(i)) < brightness(alone.get(i)) - 0.01) return true;
+				}
+				return false;
+			}
+			return darkest(shaded) < darkest(alone) - 0.01;
+		} catch (RuntimeException e) {
+			return true;
+		} finally {
+			GameSettings.AMBIENT_OCCLUSION.value = setting;
+		}
+	}
+
+	private List<RecordingTessellator.Vertex> renderVertices(BlockModel<?> model, FakeWorld in, int[] at) {
+		tess.reset();
+		model.render(tess, in, new TilePos(at[0], at[1], at[2]));
+		return new ArrayList<>(tess.vertices());
+	}
+
+	/** A vertex's brightness (0-1): its shade times its colour's brightest channel. */
+	private static double brightness(RecordingTessellator.Vertex v) {
+		double shade = v.shade() < 0 ? 1 : (v.shade() & 0xFF) / 255.0;
+		int c = v.color();
+		int max = Math.max((c >> 16) & 0xFF, Math.max((c >> 8) & 0xFF, c & 0xFF));
+		return shade * max / 255.0;
+	}
+
+	private static double darkest(List<RecordingTessellator.Vertex> vertices) {
+		double min = 1;
+		for (RecordingTessellator.Vertex v : vertices) min = Math.min(min, brightness(v));
+		return min;
 	}
 
 	/** BTA's own particle texture for the block (deterministic, unlike the order BTA draws faces in). */
@@ -1023,6 +1084,8 @@ public final class PackExporter {
 			// BTA's connected glass textures are a video setting; the export follows the player's choice
 			digest.update(("connected glass " + GameSettings.CONNECTED_GLASS.value + "\n").getBytes(StandardCharsets.UTF_8));
 			digest.update(("biome water " + GameSettings.BIOME_WATER.value + "\n").getBytes(StandardCharsets.UTF_8));
+			// leaves shade their neighbours only with Tree Shadows on
+			digest.update(("tree shadows " + GameSettings.TREE_SHADOWS.value + "\n").getBytes(StandardCharsets.UTF_8));
 			for (String mod : modList()) digest.update((mod + "\n").getBytes(StandardCharsets.UTF_8));
 			BufferedImage color = TextureRegistry.worldAtlas.layerImageMap.get("color");
 			if (color != null) {
