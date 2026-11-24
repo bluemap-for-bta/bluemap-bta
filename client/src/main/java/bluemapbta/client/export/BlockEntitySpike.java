@@ -152,7 +152,7 @@ public final class BlockEntitySpike {
 
 	private static String textures(List<BlockEntityRecorder.Quad> quads) {
 		Map<String, Integer> counts = new LinkedHashMap<>();
-		for (BlockEntityRecorder.Quad q : quads) counts.merge(q.texture() + (q.cull() ? "" : "(2-sided)") + (q.blend() ? "(blend)" : ""), 1, Integer::sum);
+		for (BlockEntityRecorder.Quad q : quads) counts.merge(q.texture() + (q.cull() ? "" : "(2-sided)") + (q.blend() != null ? "(" + q.blend() + ")" : ""), 1, Integer::sum);
 		return counts.toString();
 	}
 
@@ -183,7 +183,7 @@ public final class BlockEntitySpike {
 			o.add("vertices", v);
 			o.addProperty("color", String.format("%08x", q.argb()));
 			if (!q.cull()) o.addProperty("doubleSided", true);
-			if (q.blend()) o.addProperty("blend", true);
+			if (q.blend() != null) o.addProperty("blend", q.blend());
 			o.addProperty("source", q.source());
 			a.add(o);
 		}

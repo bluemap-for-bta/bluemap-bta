@@ -51,6 +51,115 @@ final class BlockEntityLooks {
 		this.warnings = warnings;
 	}
 
+	// -----------------------------------------------------------------------------------------------------------------
+	// Layer 2: saved fields that change the look
+
+	/** A value of a saved field: its text as the map reads it, and how to save it. */
+	record Value(String text, java.util.function.Consumer<CompoundTag> save) {}
+
+	/** A saved field that changes the look; {@code path} is its key in the saved data (see BtaBlockEntityRules). */
+	record Field(String property, String path, String defaultValue, List<Value> values) {}
+
+	/**
+	 * The saved fields of the block's tile entity that change its look. Vanilla declarations for now (statue pose,
+	 * spawner mob, sign picture); later also files mods can ship. The default is read from what BTA saves for a
+	 * fresh tile entity.
+	 */
+	static List<Field> fields(Block<?> block) {
+		if (block.entitySupplier == null) return List.of();
+		TileEntity te = block.entitySupplier.get();
+		CompoundTag fresh = new CompoundTag();
+		try {
+			te.writeAdditionalData(fresh);
+		} catch (Throwable t) {
+			// some tile entities need a world to save; their defaults fall back below
+		}
+		List<Field> fields = new ArrayList<>();
+		if (te instanceof net.minecraft.core.block.entity.TileEntityStatue) {
+			List<Value> values = new ArrayList<>();
+			for (var pose : net.minecraft.core.block.entity.TileEntityStatue.Pose.values()) {
+				addSaved(values, block, "Pose", t -> ((net.minecraft.core.block.entity.TileEntityStatue) t).setPose(pose));
+			}
+			fields.add(new Field("pose", "Pose", text(fresh, "Pose", "0"), values));
+		} else if (te instanceof net.minecraft.core.block.entity.TileEntityMobSpawner) {
+			List<Value> values = new ArrayList<>();
+			for (var entry : net.minecraft.core.entity.EntityDispatcher.getInstance().entries) {
+				if (!net.minecraft.core.entity.Mob.class.isAssignableFrom(entry.entityClass)) continue;
+				if (entry.factory instanceof net.minecraft.core.entity.factories.EntityDontUseFactory) continue; // can't be made
+				String id = entry.namespaceID.toString();
+				addSaved(values, block, "EntityId", t -> ((net.minecraft.core.block.entity.TileEntityMobSpawner) t).setMobId(id));
+			}
+			fields.add(new Field("mob", "EntityId", text(fresh, "EntityId", "minecraft:pig"), values));
+		} else if (te instanceof net.minecraft.core.block.entity.TileEntitySign) {
+			List<Value> values = new ArrayList<>();
+			for (var picture : net.minecraft.core.enums.EnumSignPicture.values()) {
+				addSaved(values, block, "Picture", t -> ((net.minecraft.core.block.entity.TileEntitySign) t).setPicture(picture));
+			}
+			fields.add(new Field("picture", "Picture", text(fresh, "Picture", "0"), values));
+		}
+		return fields;
+	}
+
+	/**
+	 * A value as BTA saves it: a fresh tile entity is set up with {@code set} and saved by BTA's own code, so the
+	 * value (and its NBT type) is exactly what BTA writes and reads back. Skipped if that fails.
+	 */
+	private static void addSaved(List<Value> values, Block<?> block, String key, java.util.function.Consumer<TileEntity> set) {
+		try {
+			TileEntity te = block.entitySupplier.get();
+			te.worldObj = WorldEmpty.INSTANCE;
+			te.tilePos = new TilePos(0, 0, 0);
+			set.accept(te);
+			CompoundTag saved = new CompoundTag();
+			te.writeAdditionalData(saved);
+			if (!saved.containsKey(key)) return;
+			String text = text(saved, key, null);
+			if (text == null) return;
+			com.mojang.nbt.tags.Tag<?> tag = saved.getTag(key);
+			for (Value v : values) if (v.text().equals(text)) return;
+			values.add(new Value(text, out -> out.put(key, tag)));
+		} catch (Throwable t) {
+			// can't be set up outside a world: left out (the map shows the default)
+		}
+	}
+
+	private static String text(CompoundTag tag, String key, String fallback) {
+		if (!tag.containsKey(key)) return fallback;
+		Object value = tag.getTag(key).getValue();
+		if (value instanceof Number n && !(value instanceof Float) && !(value instanceof Double)) return Long.toString(n.longValue());
+		if (value instanceof String str) return str;
+		return fallback;
+	}
+
+	/** Records the block with the given field values saved ({@code values}: one per field, null for the default). */
+	JsonArray recordWith(Block<?> block, int meta, List<Value> values) {
+		CompoundTag tag = new CompoundTag();
+		for (Value v : values) if (v != null) v.save().accept(tag);
+		return toModelQuads(block.namespaceId().toString(), record(block, meta, tag));
+	}
+
+	/** The quads of {@code with} that aren't in {@code base} (matched by look, as many times as they occur), or null
+	 * if some quad of {@code base} is missing from {@code with} (the value doesn't just add to the look). */
+	static JsonArray added(JsonArray base, JsonArray with) {
+		Map<String, Integer> remaining = new HashMap<>();
+		for (var q : base) remaining.merge(lookKey(single(q.getAsJsonObject())), 1, Integer::sum);
+		JsonArray extra = new JsonArray();
+		for (var q : with) {
+			String key = lookKey(single(q.getAsJsonObject()));
+			Integer n = remaining.get(key);
+			if (n != null && n > 0) remaining.put(key, n - 1);
+			else extra.add(q);
+		}
+		for (int n : remaining.values()) if (n > 0) return null;
+		return extra;
+	}
+
+	private static JsonArray single(JsonObject quad) {
+		JsonArray a = new JsonArray();
+		a.add(quad);
+		return a;
+	}
+
 	/** True if the block has a tile entity that BTA draws with a renderer. */
 	static boolean hasRenderer(Block<?> block) {
 		if (block.entitySupplier == null) return false;
@@ -91,14 +200,16 @@ final class BlockEntityLooks {
 
 	/**
 	 * The recorded quads as {@code quads} model entries (model units, texture units 0-16). Two-sided quads get a
-	 * back face. Blended quads (overlays drawn with a GL blend mode BlueMap doesn't have) and text are left out:
-	 * they come from saved data (layers 2 and 3).
+	 * back face. Multiplied quads (sign pictures) get a texture that darkens like multiplying (see
+	 * {@link #multiplied}); quads with other blend modes BlueMap doesn't have (flag patterns) and text are left out
+	 * (layer 3).
 	 */
 	JsonArray toModelQuads(String key, List<BlockEntityRecorder.Quad> quads) {
 		JsonArray out = new JsonArray();
 		for (BlockEntityRecorder.Quad q : quads) {
-			if (q.blend() || q.source().equals("font")) continue;
+			if ("other".equals(q.blend()) || q.source().equals("font")) continue;
 			String texture = textureKey(q);
+			if (texture != null && "multiply".equals(q.blend())) texture = multiplied(texture);
 			if (texture == null) continue;
 			float[] uv = q.uv();
 			if (q.texture().startsWith("atlas:")) {
@@ -174,6 +285,42 @@ final class BlockEntityLooks {
 		quad.add("vertices", vertices);
 		quad.addProperty("texture", texture);
 		return quad;
+	}
+
+	/**
+	 * BTA multiplies some overlays onto what's behind (dst * src). BlueMap only blends by alpha
+	 * (a * k + (1 - a) * dst); with a = 1 - grey(src) and k = 0 that is exact for grey pixels. Coloured pixels get
+	 * k = 0.6 * (src - (1 - a)) / a, exact over a mid-bright (0.6) background, close over others.
+	 */
+	private String multiplied(String texture) {
+		String key = texture + "_multiply";
+		if (textureKeys.containsValue(key)) return key;
+		String path = "assets/" + PackExporter.NAMESPACE + "/textures/" + texture.substring(PackExporter.NAMESPACE.length() + 1) + ".png";
+		BufferedImage source = images.get(path);
+		if (source == null) return texture;
+		BufferedImage out = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_ARGB);
+		for (int y = 0; y < source.getHeight(); y++) {
+			for (int x = 0; x < source.getWidth(); x++) {
+				int argb = source.getRGB(x, y);
+				double r = (argb >> 16 & 0xFF) / 255.0, g = (argb >> 8 & 0xFF) / 255.0, b = (argb & 0xFF) / 255.0;
+				double a = 1 - (r + g + b) / 3;
+				int alpha = (int) Math.round(a * (argb >>> 24));
+				int kr = 0, kg = 0, kb = 0;
+				if (a > 1e-3) {
+					kr = channel(0.6 * (r - (1 - a)) / a);
+					kg = channel(0.6 * (g - (1 - a)) / a);
+					kb = channel(0.6 * (b - (1 - a)) / a);
+				}
+				out.setRGB(x, y, alpha << 24 | kr << 16 | kg << 8 | kb);
+			}
+		}
+		images.put(path.substring(0, path.length() - 4) + "_multiply.png", out);
+		textureKeys.put(key, key);
+		return key;
+	}
+
+	private static int channel(double v) {
+		return (int) Math.round(Math.max(0, Math.min(1, v)) * 255);
 	}
 
 	/** Atlas textures: the UVs relative to the icon the quad samples (0-1), and the icon is exported on its own. */

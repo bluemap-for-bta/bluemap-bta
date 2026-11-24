@@ -67,7 +67,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 17;
+	private static final int FORMAT = 18;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -257,6 +257,7 @@ public final class PackExporter {
 			if (current == null) {
 				current = new BlockExport(colors.getDispatch(block));
 				current.hasBlockEntity = BlockEntityLooks.hasRenderer(block);
+				if (current.hasBlockEntity) current.fields = BlockEntityLooks.fields(block);
 			}
 			exportMeta(current, block, model, meta);
 			if (++meta < META_VALUES) return;
@@ -292,6 +293,10 @@ public final class PackExporter {
 		}
 		JsonObject blockState = new JsonObject();
 		blockState.add("variants", variants);
+		if (variantsOverride == null && !export.fields.isEmpty()) {
+			blockState = fieldBlockState(modelBase, export);
+			addBlockEntityRule(key, export);
+		}
 		files.put("assets/" + id.namespace() + "/blockstates/" + id.value() + ".json", GSON.toJson(blockState));
 		for (int i = 0; i < export.models.size(); i++) {
 			files.put("assets/" + NAMESPACE + "/models/extracted/" + id.namespace() + "/" + id.value() + "/" + i + ".json",
@@ -340,6 +345,7 @@ public final class PackExporter {
 		texts.put("assets/minecraft/blockProperties.json", GSON.toJson(blockProperties));
 		JsonObject neighbours = shapes.table();
 		if (neighbours.size() > 0) texts.put("assets/minecraft/btaNeighbours.json", GSON.toJson(neighbours));
+		if (blockEntityRules.size() > 0) texts.put("assets/minecraft/btaBlockEntities.json", GSON.toJson(blockEntityRules));
 		long renderMillis = System.currentTimeMillis() - startTime;
 		int exported = exportedKeys.size();
 
@@ -396,6 +402,17 @@ public final class PackExporter {
 		/** Tile-entity-only looks so far (model quads) with their model index, to find turned copies. */
 		final List<Map.Entry<JsonArray, Integer>> blockEntityLooks = new ArrayList<>();
 
+		/** Saved tile entity fields that change the look (layer 2); empty if none. */
+		List<BlockEntityLooks.Field> fields = List.of();
+		/** Per field: true if its values only add to the look (parts), false if they change it (whole models). */
+		boolean[] additive;
+		/** By base model (the default look's index): model index per combination of the changing fields' values. */
+		final Map<Integer, Map<Map<String, String>, Integer>> fieldModels = new HashMap<>();
+		/** Field values ({@code property=value}) whose recording failed: left out, so the map shows the default. */
+		final Set<String> failedValues = new HashSet<>();
+		/** By base model: parts added for an additive field's value, per combination of the changing fields. */
+		final Map<Integer, List<FieldPart>> fieldParts = new HashMap<>();
+
 		/** Same model and same rotation: same look (for the neighbour table's meta classes). */
 		int[] lookClassByMeta() {
 			int[] classes = new int[META_VALUES];
@@ -429,6 +446,158 @@ public final class PackExporter {
 				if (tintByMeta[meta] >= 0) blockColors.addProperty(key + "[meta=" + meta + "]", hex(tintByMeta[meta]));
 			}
 		}
+	}
+
+	record FieldPart(Map<String, String> combination, String property, String value, int modelIndex) {}
+
+	/**
+	 * Layer 2: records the look for each value of the block's saved fields, for a meta value that got a new model.
+	 * A field whose values only add quads to the default look (sign picture) becomes parts; a field that changes the
+	 * look (statue pose, spawner mob) gets a whole model per value (and per combination of such fields). Additive
+	 * parts are recorded for each combination of the changing fields (armour follows the pose).
+	 */
+	private void recordFields(BlockExport export, Block<?> block, BlockModel<?> model, int meta, List<Face> faces,
+							  int[] tints, int baseIndex, JsonArray baseQuads) {
+		List<BlockEntityLooks.Field> fields = export.fields;
+		if (export.additive == null) {
+			export.additive = new boolean[fields.size()];
+			for (int f = 0; f < fields.size(); f++) {
+				boolean additive = true;
+				for (BlockEntityLooks.Value v : fields.get(f).values()) {
+					if (v.text().equals(fields.get(f).defaultValue())) continue;
+					JsonArray with = recordValue(export, block, meta, only(fields.size(), f, v), fields.get(f).property() + "=" + v.text());
+					if (with != null && BlockEntityLooks.added(baseQuads, with) == null) {
+						additive = false;
+						break;
+					}
+				}
+				export.additive[f] = additive;
+			}
+		}
+		// combinations of the changing fields' values (null: default)
+		List<BlockEntityLooks.Value[]> combinations = new ArrayList<>();
+		combinations.add(new BlockEntityLooks.Value[fields.size()]);
+		for (int f = 0; f < fields.size(); f++) {
+			if (export.additive[f]) continue;
+			List<BlockEntityLooks.Value[]> next = new ArrayList<>();
+			for (BlockEntityLooks.Value[] c : combinations) {
+				for (BlockEntityLooks.Value v : fields.get(f).values()) {
+					BlockEntityLooks.Value[] d = c.clone();
+					d[f] = v.text().equals(fields.get(f).defaultValue()) ? null : v;
+					next.add(d);
+				}
+			}
+			combinations = next;
+		}
+		Map<Map<String, String>, Integer> models = export.fieldModels.computeIfAbsent(baseIndex, k -> new LinkedHashMap<>());
+		List<FieldPart> parts = export.fieldParts.computeIfAbsent(baseIndex, k -> new ArrayList<>());
+		for (BlockEntityLooks.Value[] c : combinations) {
+			Map<String, String> properties = new LinkedHashMap<>();
+			boolean isDefault = true;
+			for (int f = 0; f < fields.size(); f++) {
+				if (export.additive[f]) continue;
+				properties.put(fields.get(f).property(), c[f] == null ? fields.get(f).defaultValue() : c[f].text());
+				isDefault &= c[f] == null;
+			}
+			JsonArray quads = isDefault ? baseQuads : recordValue(export, block, meta, Arrays.asList(c), properties.toString());
+			if (quads == null) continue;
+			models.put(properties, isDefault ? baseIndex : modelIndex(export, block, model, meta, faces, false, tints, quads));
+			for (int f = 0; f < fields.size(); f++) {
+				if (!export.additive[f]) continue;
+				for (BlockEntityLooks.Value v : fields.get(f).values()) {
+					if (v.text().equals(fields.get(f).defaultValue())) continue;
+					BlockEntityLooks.Value[] d = c.clone();
+					d[f] = v;
+					JsonArray with = recordValue(export, block, meta, Arrays.asList(d), fields.get(f).property() + "=" + v.text());
+					JsonArray added = with == null ? null : BlockEntityLooks.added(quads, with);
+					if (added == null || added.isEmpty()) continue;
+					parts.add(new FieldPart(properties, fields.get(f).property(), v.text(),
+							modelIndex(export, block, model, meta, List.of(), false, new int[0], added)));
+				}
+			}
+		}
+	}
+
+	/** Records the block with these saved values; null (and the value left out of the rules) if that fails. */
+	private JsonArray recordValue(BlockExport export, Block<?> block, int meta, List<BlockEntityLooks.Value> values, String what) {
+		try {
+			return blockEntityLooks.recordWith(block, meta, values);
+		} catch (Throwable t) {
+			for (int f = 0; f < values.size(); f++) {
+				if (values.get(f) != null) export.failedValues.add(export.fields.get(f).property() + "=" + values.get(f).text());
+			}
+			String warning = block.namespaceId() + ": recording " + what + " failed: " + t;
+			if (!warnings.contains(warning)) warnings.add(warning);
+			return null;
+		}
+	}
+
+	private static List<BlockEntityLooks.Value> only(int size, int index, BlockEntityLooks.Value value) {
+		BlockEntityLooks.Value[] values = new BlockEntityLooks.Value[size];
+		values[index] = value;
+		return Arrays.asList(values);
+	}
+
+	/** Blocks with saved fields: a multipart blockstate (the base look by meta and changing fields, plus parts). */
+	private static JsonObject fieldBlockState(String modelBase, BlockExport export) {
+		Map<String, List<Integer>> groups = new LinkedHashMap<>();
+		for (int meta = 0; meta < META_VALUES; meta++) {
+			groups.computeIfAbsent(export.modelIndexByMeta[meta] + "|" + export.yRotationByMeta[meta], k -> new ArrayList<>()).add(meta);
+		}
+		JsonArray multipart = new JsonArray();
+		for (Map.Entry<String, List<Integer>> group : groups.entrySet()) {
+			int meta = group.getValue().get(0);
+			int index = export.modelIndexByMeta[meta];
+			float y = export.yRotationByMeta[meta];
+			StringBuilder metas = new StringBuilder();
+			for (int m : group.getValue()) metas.append(metas.length() == 0 ? "" : "|").append(m);
+			Map<Map<String, String>, Integer> models = export.fieldModels.getOrDefault(index, Map.of(Map.of(), index));
+			for (Map.Entry<Map<String, String>, Integer> model : models.entrySet()) {
+				multipart.add(part(metas.toString(), model.getKey(), null, null, modelBase + "/" + model.getValue(), y));
+			}
+			for (FieldPart p : export.fieldParts.getOrDefault(index, List.of())) {
+				multipart.add(part(metas.toString(), p.combination(), p.property(), p.value(), modelBase + "/" + p.modelIndex(), y));
+			}
+		}
+		JsonObject blockState = new JsonObject();
+		blockState.add("multipart", multipart);
+		return blockState;
+	}
+
+	private static JsonObject part(String metas, Map<String, String> properties, String property, String value, String model, float y) {
+		JsonObject when = new JsonObject();
+		when.addProperty("meta", metas);
+		properties.forEach(when::addProperty);
+		if (property != null) when.addProperty(property, value);
+		JsonObject apply = new JsonObject();
+		apply.addProperty("model", model);
+		if (y != 0) apply.addProperty("y", y);
+		JsonObject part = new JsonObject();
+		part.add("when", when);
+		part.add("apply", apply);
+		return part;
+	}
+
+	/** {@code btaBlockEntities.json} entries: which saved fields the map reads, and the values the export recorded. */
+	private final JsonObject blockEntityRules = new JsonObject();
+
+	private void addBlockEntityRule(String key, BlockExport export) {
+		JsonArray fields = new JsonArray();
+		for (BlockEntityLooks.Field f : export.fields) {
+			JsonObject field = new JsonObject();
+			field.addProperty("property", f.property());
+			field.addProperty("path", f.path());
+			field.addProperty("default", f.defaultValue());
+			JsonArray values = new JsonArray();
+			for (BlockEntityLooks.Value v : f.values()) {
+				if (!export.failedValues.contains(f.property() + "=" + v.text())) values.add(v.text());
+			}
+			field.add("values", values);
+			fields.add(field);
+		}
+		JsonObject rule = new JsonObject();
+		rule.add("fields", fields);
+		blockEntityRules.add(key, rule);
 	}
 
 	private void exportMeta(BlockExport export, Block<?> block, BlockModel<?> model, int meta) {
@@ -485,6 +654,15 @@ public final class PackExporter {
 		export.modelIndexByMeta[meta] = index;
 		if (faces.isEmpty() && blockEntityQuads != null && !blockEntityQuads.isEmpty())
 			export.blockEntityLooks.add(Map.entry(blockEntityQuads, index));
+		if (!export.fields.isEmpty() && blockEntityQuads != null && !export.fieldModels.containsKey(index)) {
+			try {
+				recordFields(export, block, model, meta, faces, tints, index, blockEntityQuads);
+			} catch (Throwable t) {
+				warnings.add(block.namespaceId() + ": recording saved fields failed: " + t);
+				BlueMapClient.LOGGER.warn("BlueMap for BTA: recording the saved fields of {} failed", block.namespaceId(), t);
+				export.fields = List.of();
+			}
+		}
 		export.modelIndexByRender.put(renderKey, index);
 	}
 

@@ -25,10 +25,11 @@ public final class BlockEntityRecorder {
 
 	/**
 	 * One recorded quad: 4 corners (x, y, z), their texture coordinates (u, v, 0-1 of the texture), colour;
-	 * {@code cull}: one-sided; {@code blend}: drawn with a blend mode other than plain transparency.
+	 * {@code cull}: one-sided; {@code blend}: how it's blended onto what's behind: null (opaque or plain transparency),
+	 * {@code "multiply"} (e.g. sign pictures) or {@code "other"}.
 	 */
 	public record Quad(String texture, int glTexture, float[] xyz, float[] uv, int argb, boolean cull,
-					   boolean blend, String source) {}
+					   String blend, String source) {}
 
 	private static boolean active;
 	private static int boundId = -1;
@@ -104,8 +105,12 @@ public final class BlockEntityRecorder {
 		int glColor = GLRenderer.getColor();
 		boolean cull = GLRenderer.isStateEnabled(State.CULL_FACE);
 		// blending that isn't plain transparency (e.g. a flag pattern's or a sign picture's) has no BlueMap equivalent
-		boolean blend = GLRenderer.isStateEnabled(State.BLEND)
-				&& !(GLRenderer.getBlendSFactor() == BlendFactor.SRC_ALPHA && GLRenderer.getBlendDFactor() == BlendFactor.ONE_MINUS_SRC_ALPHA);
+		String blend = null;
+		if (GLRenderer.isStateEnabled(State.BLEND)) {
+			BlendFactor src = GLRenderer.getBlendSFactor(), dst = GLRenderer.getBlendDFactor();
+			if (src == BlendFactor.ZERO && dst == BlendFactor.SRC_COLOR) blend = "multiply";
+			else if (!(src == BlendFactor.SRC_ALPHA && dst == BlendFactor.ONE_MINUS_SRC_ALPHA)) blend = "other";
+		}
 		Vector3f p = new Vector3f();
 		int[] order = {0, 1, 2, 5};
 		for (int q = 0; q + 5 < vertexCount; q += 6) {
