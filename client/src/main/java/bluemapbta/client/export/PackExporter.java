@@ -1741,8 +1741,8 @@ public final class PackExporter {
 			digest.update(("text outline " + GameSettings.TEXT_OUTLINE_QUALITY.value + "\n").getBytes(StandardCharsets.UTF_8));
 			// items in gold meshes are drawn flat or 3D by this setting
 			digest.update(("items 3d " + GameSettings.ITEMS_3D.value + "\n").getBytes(StandardCharsets.UTF_8));
-			// sign text is drawn with the player's font choice
-			digest.update(("font " + GameSettings.FONT.value.getClass().getName() + " " + GameSettings.FONT.value + "\n").getBytes(StandardCharsets.UTF_8));
+			// sign text is drawn with the player's font choice (by its key: the font object's text is a memory address)
+			digest.update(("font " + GameSettings.FONT.value.getKey() + "\n").getBytes(StandardCharsets.UTF_8));
 			// tile entity textures (signs, statues, ...) aren't in the block atlas: texture packs count by name
 			for (TexturePack pack : Minecraft.getMinecraft().texturePackList.selectedTexturePacks())
 				digest.update(("texture pack " + pack.fileName + "\n").getBytes(StandardCharsets.UTF_8));
