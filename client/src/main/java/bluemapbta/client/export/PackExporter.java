@@ -7,6 +7,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.block.color.BlockColor;
 import net.minecraft.client.render.block.color.BlockColorCustom;
@@ -66,12 +67,12 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	private static final int FORMAT = 16;
+	private static final int FORMAT = 17;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
 	private static final String INFO_FILE = "bluemap-bta-extract.json";
-	private static final String NAMESPACE = "bluemap-bta";
+	static final String NAMESPACE = "bluemap-bta";
 
 	static final int META_VALUES = 256;
 	private static final int WHITE = 0xFFFFFF;
@@ -118,6 +119,7 @@ public final class PackExporter {
 	private int copyWorkTotal;
 	private final Map<String, BufferedImage> images = new LinkedHashMap<>();
 	private final NeighbourShapes shapes = new NeighbourShapes(this);
+	private final BlockEntityLooks blockEntityLooks = new BlockEntityLooks(images, warnings);
 
 	private PackExporter(Path zip, String fingerprint) {
 		this.zip = zip;
@@ -230,8 +232,10 @@ public final class PackExporter {
 			nextBlock();
 			return;
 		}
-		if (model == null || model instanceof BlockModelEmpty) {
-			skipped.add(key); // drawn elsewhere (tile entities); the placeholder pack stays the fallback
+		// blocks BTA draws nothing for (signs, flags, statues: their tile entity is drawn instead; moving pistons, upper
+		// statue halves) get a model too: the tile entity's look, or empty
+		if (model == null) {
+			skipped.add(key); // the placeholder pack stays the fallback
 			shapes.recordMetaClasses(block, null);
 			nextBlock();
 			return;
@@ -250,7 +254,10 @@ public final class PackExporter {
 		}
 
 		try {
-			if (current == null) current = new BlockExport(colors.getDispatch(block));
+			if (current == null) {
+				current = new BlockExport(colors.getDispatch(block));
+				current.hasBlockEntity = BlockEntityLooks.hasRenderer(block);
+			}
 			exportMeta(current, block, model, meta);
 			if (++meta < META_VALUES) return;
 			current.cullsIdentical = cullsIdentical(block, model);
@@ -379,6 +386,8 @@ public final class PackExporter {
 		final int[] tintByMeta = new int[META_VALUES];
 		boolean randomOffset;
 		boolean cullsIdentical;
+		/** Drawn (also) by a tile entity renderer: its recorded look is added to each meta's model. */
+		boolean hasBlockEntity;
 
 		BlockExport(BlockColor blockColor) {
 			this.blockColor = blockColor;
@@ -417,7 +426,16 @@ public final class PackExporter {
 		// of them are tinted, particle texture, shading), reuse its model instead of building it again
 		IconCoordinate particle = particleTexture(model, meta, faces);
 		boolean ao = receivesAmbientOcclusion(block, model, meta);
-		String renderKey = renderKey(faces, tints, particle, ao);
+		JsonArray blockEntityQuads = null;
+		if (export.hasBlockEntity) {
+			try {
+				blockEntityQuads = blockEntityLooks.toModelQuads(block.namespaceId().toString(), blockEntityLooks.record(block, meta, null));
+			} catch (Throwable t) {
+				export.hasBlockEntity = false;
+				warnings.add(block.namespaceId() + ": recording its tile entity failed: " + t);
+			}
+		}
+		String renderKey = renderKey(faces, tints, particle, ao) + (blockEntityQuads == null ? "" : "|te" + BlockEntityLooks.lookKey(blockEntityQuads));
 		Integer known = export.modelIndexByRender.get(renderKey);
 		if (known != null) {
 			export.modelIndexByMeta[meta] = known;
@@ -433,7 +451,7 @@ public final class PackExporter {
 			export.randomOffset = true;
 		}
 
-		int index = modelIndex(export, block, model, meta, faces, true, tints);
+		int index = modelIndex(export, block, model, meta, faces, true, tints, blockEntityQuads);
 		export.modelIndexByMeta[meta] = index;
 		export.modelIndexByRender.put(renderKey, index);
 	}
@@ -477,6 +495,12 @@ public final class PackExporter {
 	/** As above; {@code knownTints}: the faces' tints if already known (same order as {@code faces}). */
 	int modelIndex(BlockExport export, Block<?> block, BlockModel<?> model, int meta, List<Face> faces, boolean recordTint,
 				   int[] knownTints) {
+		return modelIndex(export, block, model, meta, faces, recordTint, knownTints, null);
+	}
+
+	/** As above; {@code extraQuads}: model quads to add (a tile entity's recorded look), or null. */
+	int modelIndex(BlockExport export, Block<?> block, BlockModel<?> model, int meta, List<Face> faces, boolean recordTint,
+				   int[] knownTints, JsonArray extraQuads) {
 		BlockColor blockColor = export.blockColor;
 		Map<String, Integer> modelIndex = export.modelIndex;
 		int light = Blocks.lightEmission[block.id()];
@@ -488,6 +512,7 @@ public final class PackExporter {
 			}
 			JsonArray quads = new JsonArray();
 			for (int i = 0; i < faces.size(); i++) addQuads(quads, faces.get(i), tints[i] >= 0, light);
+			if (extraQuads != null) quads.addAll(extraQuads);
 			if (recordTint) export.tintByMeta[meta] = recordedTint(block, meta, tints);
 
 			JsonObject modelJson = new JsonObject();
@@ -1086,6 +1111,9 @@ public final class PackExporter {
 			digest.update(("biome water " + GameSettings.BIOME_WATER.value + "\n").getBytes(StandardCharsets.UTF_8));
 			// leaves shade their neighbours only with Tree Shadows on
 			digest.update(("tree shadows " + GameSettings.TREE_SHADOWS.value + "\n").getBytes(StandardCharsets.UTF_8));
+			// tile entity textures (signs, statues, ...) aren't in the block atlas: texture packs count by name
+			for (TexturePack pack : Minecraft.getMinecraft().texturePackList.selectedTexturePacks())
+				digest.update(("texture pack " + pack.fileName + "\n").getBytes(StandardCharsets.UTF_8));
 			for (String mod : modList()) digest.update((mod + "\n").getBytes(StandardCharsets.UTF_8));
 			BufferedImage color = TextureRegistry.worldAtlas.layerImageMap.get("color");
 			if (color != null) {

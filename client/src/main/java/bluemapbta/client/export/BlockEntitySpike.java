@@ -127,45 +127,20 @@ public final class BlockEntitySpike {
 		BlueMapClient.LOGGER.info("te-spike: wrote {}", out);
 	}
 
+	private static final BlockEntityLooks LOOKS = new BlockEntityLooks(new HashMap<>(), new ArrayList<>());
+
 	private static List<BlockEntityRecorder.Quad> record(Minecraft mc, Block<?> block, int meta) {
 		return record(mc, block, meta, null);
 	}
 
 	private static List<BlockEntityRecorder.Quad> record(Minecraft mc, Block<?> block, int meta, com.mojang.nbt.tags.CompoundTag saved) {
-		TileEntity te = block.entitySupplier.get();
-		if (saved != null) te.readAdditionalData(saved); // layer 2: BTA's own loader sets the fields
-		TileEntityRenderer<TileEntity> renderer = TileEntityRenderDispatcher.instance.getRenderer(te);
-		if (renderer == null) {
+		if (!BlockEntityLooks.hasRenderer(block)) {
 			BlockEntityRecorder.start();
-			BlockEntityRecorder.note("no renderer (" + te.getClass().getSimpleName() + ")");
+			BlockEntityRecorder.note("no renderer");
 			return BlockEntityRecorder.stop();
 		}
-		te.tilePos = new TilePos(0, 0, 0);
-		te.worldObj = WorldEmpty.INSTANCE;
-		if (holder == null) holder = new net.minecraft.core.entity.EntityItem(WorldEmpty.INSTANCE);
-		te.carriedBlock = new CarriedBlock(holder, block, meta, te); // getBlock()/getBlockMeta() read it first
-		WorldClient world = mc.currentWorld;
-		mc.currentWorld = WorldEmpty.INSTANCE; // flags and statues read it directly
-		GLRenderer.pushFrame();
-		BlockEntityRecorder.start();
-		try {
-			GLRenderer.modelM4f().identity();
-			GLRenderer.enableState(net.minecraft.client.render.renderer.State.CULL_FACE); // as in the world pass
-			GLRenderer.disableState(net.minecraft.client.render.renderer.State.BLEND);
-			GLRenderer.setColor4f(1, 1, 1, 1);
-			TileEntityRenderDispatcher.instance.renderTileEntity(GLRenderer.getTessellator(), te, 0, 0, 0, 0f);
-		} finally {
-			List<BlockEntityRecorder.Quad> quads = BlockEntityRecorder.stop();
-			GLRenderer.getTessellator().drawing = false;
-			GLRenderer.popFrame();
-			mc.currentWorld = world;
-			recorded = quads;
-		}
-		return recorded;
+		return LOOKS.record(block, meta, saved);
 	}
-
-	private static List<BlockEntityRecorder.Quad> recorded;
-	private static net.minecraft.core.entity.Entity holder;
 
 	private static String signature(List<BlockEntityRecorder.Quad> quads) {
 		StringBuilder sb = new StringBuilder();

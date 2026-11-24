@@ -13,6 +13,7 @@
 		"TextureMixin",
 		"TextureManagerMixin",
 		"TessellatorFontMixin",
-		"FontRenderBufferMixin"
+		"FontRenderBufferMixin",
+		"TileEntityRendererFlagMixin"
 	]
 }

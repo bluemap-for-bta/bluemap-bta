@@ -1,5 +1,6 @@
 package bluemapbta.client.export;
 
+import net.minecraft.client.render.renderer.BlendFactor;
 import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.client.render.renderer.State;
 import net.minecraft.client.render.texture.Texture;
@@ -22,7 +23,10 @@ import java.util.Map;
  */
 public final class BlockEntityRecorder {
 
-	/** One recorded quad: 4 corners (x, y, z), their texture coordinates (u, v, 0-1 of the texture), colour. */
+	/**
+	 * One recorded quad: 4 corners (x, y, z), their texture coordinates (u, v, 0-1 of the texture), colour;
+	 * {@code cull}: one-sided; {@code blend}: drawn with a blend mode other than plain transparency.
+	 */
 	public record Quad(String texture, int glTexture, float[] xyz, float[] uv, int argb, boolean cull,
 					   boolean blend, String source) {}
 
@@ -99,7 +103,9 @@ public final class BlockEntityRecorder {
 		if (!new Matrix4f(GLRenderer.textureM4f()).equals(new Matrix4f(), 1e-6f)) note(source + ": texture matrix not identity");
 		int glColor = GLRenderer.getColor();
 		boolean cull = GLRenderer.isStateEnabled(State.CULL_FACE);
-		boolean blend = GLRenderer.isStateEnabled(State.BLEND);
+		// blending that isn't plain transparency (e.g. a flag pattern's or a sign picture's) has no BlueMap equivalent
+		boolean blend = GLRenderer.isStateEnabled(State.BLEND)
+				&& !(GLRenderer.getBlendSFactor() == BlendFactor.SRC_ALPHA && GLRenderer.getBlendDFactor() == BlendFactor.ONE_MINUS_SRC_ALPHA);
 		Vector3f p = new Vector3f();
 		int[] order = {0, 1, 2, 5};
 		for (int q = 0; q + 5 < vertexCount; q += 6) {
