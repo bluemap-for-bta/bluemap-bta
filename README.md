@@ -1,0 +1,94 @@
+# BlueMap for BTA
+
+A live 3D web map for [Better than Adventure!](https://www.betterthanadventure.net/) servers, built on
+[BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) 5.29. The server renders its worlds and serves the map in a
+browser; players with an unmodded client can join as usual.
+
+Unofficial: not affiliated with or endorsed by the BlueMap or Better than Adventure projects. Please don't report
+issues with this mod to them.
+
+**AI disclosure:** this mod and its BlueMap fork are developed with assistance from Claude, an AI model by Anthropic.
+
+## What you need
+
+- Better than Adventure! **8.0.1** (each release of this mod is built for one BTA version, e.g. `0.1.0+8.0.1`).
+- Fabric Loader for BTA (Babric) 0.18.4-bta.11 or newer, Halplibe 6.2.0, Java 17 or newer.
+- Two jars from this project:
+  - `bluemap-bta-<version>.jar`: the **server mod**. Renders the map and runs the web server.
+  - `bluemap-bta-exporter-<version>.jar`: a small **client mod** that exports the block models and textures the
+    map needs as a resource pack. Only the person setting up the map needs it; players don't.
+
+## Setting up a server
+
+1. Put `bluemap-bta-<version>.jar` and Halplibe into the server's `mods/` folder and start the server.
+   It writes its settings to `config/bluemap-bta/` and starts rendering right away. The map is at
+   `http://<server>:8100`.
+2. Make the resource pack (below) and copy it into the server's `bluemap-bta/` folder.
+3. Restart the server (or run `/bluemap reload`), then `/bluemap force-update` to redraw what was rendered before the
+   pack was there.
+
+Without a resource pack, blocks are drawn as flat colours.
+
+### Making the resource pack
+
+1. In a BTA client with Babric, put `bluemap-bta-exporter-<version>.jar` and Halplibe into `mods/`, together with the
+   **same content mods the server runs** (same versions).
+2. Start the game and stay on the title screen. A status line shows the export's progress; it takes about a minute.
+   The pack is written to `bluemap-bta/bluemap-bta-resources-<hash>.zip` in the game folder.
+3. Copy that zip into the server's `bluemap-bta/` folder.
+
+The pack shows the blocks the way this client draws them. These settings and choices are part of it: Connected
+Glass, Biome Water, Tree Shadows, Text Outline Quality, 3D items, the font, texture packs, and installed mods. When any
+of them changes, the next start exports a new pack with a new hash (older packs are kept and named in the log as
+deletable). The server picks the pack that fits its worlds best, and logs which one, any server blocks the pack
+doesn't cover, and mods whose versions differ between the pack and the server.
+
+The exporter can be removed once you have the pack. Make a new one after adding or updating content mods.
+
+## Files on the server
+
+| Where | What |
+|---|---|
+| `config/bluemap-bta/core.conf` | Render threads, update timing, data folder |
+| `config/bluemap-bta/plugin.conf` | Player markers (which players are shown, how often positions update), pausing while nobody is online |
+| `config/bluemap-bta/webserver.conf` | Port (default 8100), web server on/off |
+| `config/bluemap-bta/webapp.conf` | Web app defaults (view distances, zoom) |
+| `config/bluemap-bta/maps/*.conf` | One file per map: world, dimension, name, colours, cave removal, light |
+| `config/bluemap-bta/bta-registry.json` | Written on every start: BTA's blocks, biomes and dimensions for the renderer |
+| `bluemap-bta/` | Resource packs, rendered tiles, the web app |
+
+Map files are created for the overworld, the nether and the Drift. Caves below sea level are hidden on the overworld
+map, the nether map hides the roof; see the comments in each file.
+
+## Commands
+
+`/bluemap` commands are for operators (and the console):
+
+| Command | What it does |
+|---|---|
+| `/bluemap` | Status: maps, render progress |
+| `/bluemap maps` | List the maps |
+| `/bluemap reload` | Reload settings and the resource pack |
+| `/bluemap update [map] [radius]` | Render changed areas |
+| `/bluemap force-update [map] [radius]` | Re-render everything (or around you) |
+| `/bluemap freeze <map>`, `unfreeze <map>` | Stop / resume updates of a map |
+| `/bluemap purge <map>` | Delete a map's rendered tiles |
+| `/bluemap stop`, `start` | Pause / resume all rendering |
+| `/bluemap tasks` | Show or cancel running renders |
+| `/bluemap version`, `help` | |
+
+## What the map shows
+
+Blocks with their real models, textures, connections, biome and season colours (the map follows the world's season)
+and corner shading; signs with their text and pictures, flags, statues with poses, armour and held items, jars,
+lanterns, spawners with their mob, gold meshes with their item. Players appear live with their nickname colour and
+skin. Map changes show up a few seconds after the server saves them.
+
+Not shown (yet): moving things (flag wind, spawner mob spin, item bobbing), entities, smooth lighting at night, tinted
+glass darkening what's behind it, block entities that mods draw with their own code, and singleplayer worlds.
+
+## More
+
+- Changes to BlueMap's behaviour, and what this project adds to BlueMap's resource pack format, are documented in the
+  BlueMap fork: `docs/bta-behaviour-changes.md`, `docs/bta-resource-pack.md`, `docs/removed-features.md`.
+- Licence: MIT (`LICENSE`). Includes BlueMap (MIT) and its libraries.
