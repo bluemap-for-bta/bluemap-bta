@@ -49,7 +49,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	static final int FORMAT = 34;
+	static final int FORMAT = 35;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -322,6 +322,12 @@ public final class PackExporter {
 
 	/** Writes the block's blockstate, models, colours and properties; {@code variants} replaces the per-meta ones. */
 	void finishBlock(Block<?> block, BlockExport export, JsonObject variantsOverride) {
+		finishBlock(block, export, variantsOverride, null);
+	}
+
+	/** As above; {@code blockStateOverride} (e.g. a multipart one) replaces the whole blockstate. */
+	void finishBlock(Block<?> block, BlockExport export, JsonObject variantsOverride, JsonObject blockStateOverride) {
+		if (blockStateOverride != null && variantsOverride == null) variantsOverride = new JsonObject();
 		NamespaceID id = block.namespaceId();
 		String key = id.toString();
 		String modelBase = modelBase(block);
@@ -344,6 +350,7 @@ public final class PackExporter {
 		if (variantsOverride == null && !export.attachments.isEmpty()) savedFields.addAttachmentRules(key, export);
 		if (variantsOverride == null && export.text != null) savedFields.addTextRule(key, export);
 		if (variantsOverride == null && export.pixels != null && export.pixelSurfaces.size() > 0) savedFields.addPixelsRule(key, export);
+		if (blockStateOverride != null) blockState = blockStateOverride;
 		files.put("assets/" + id.namespace() + "/blockstates/" + id.value() + ".json", GSON.toJson(blockState));
 		for (int i = 0; i < export.models.size(); i++) {
 			files.put("assets/" + NAMESPACE + "/models/extracted/" + id.namespace() + "/" + id.value() + "/" + i + ".json",

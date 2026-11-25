@@ -4,6 +4,7 @@ import bluemapbta.exporter.BlueMapClient;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.client.render.block.model.BlockModel;
+import net.minecraft.client.render.block.model.generic.BlockModelGenericFenceThin;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.pos.TilePos;
@@ -192,6 +193,7 @@ final class NeighbourShapes {
 					exporter.finishBlock(block, export, null); // only lighting or culling after all
 					return true;
 				}
+				if (model instanceof BlockModelGenericFenceThin<?> && finishThinFence()) return true;
 			}
 			if (rep < reps.length) {
 				stepCombination();
@@ -304,6 +306,103 @@ final class NeighbourShapes {
 				combination = 0;
 				rep++;
 			}
+		}
+
+		/**
+		 * BTA's thin fences (panes: {@code BlockModelGenericFenceThin}) also depend on the blocks above and below,
+		 * further than the positions reach: a straight piece gets a post when any pane of its vertical run isn't
+		 * straight, and a side uses its "top" look unless the same block above connects that way too. So instead of
+		 * every combination, the parts are written (post, and per side its top and side look) as a multipart
+		 * blockstate, and the table entry is marked {@code thinFence}: the map renderer applies BTA's rule. False if
+		 * the block doesn't look like one (then the usual combinations are rendered).
+		 */
+		private boolean finishThinFence() {
+			if (kept.size() != 4) return false;
+			if (Arrays.stream(export.modelIndexByMeta).anyMatch(c -> c != export.modelIndexByMeta[0])) return false;
+			int[][] sides = {{0, 0, -1}, {1, 0, 0}, {0, 0, 1}, {-1, 0, 0}}; // north, east, south, west
+			String[] names = {"north", "east", "south", "west"};
+			Candidate[] connector = new Candidate[4];
+			for (int d = 0; d < 4; d++) {
+				for (int k : kept) {
+					if (positions.get(k).equals(List.of(sides[d][0], sides[d][1], sides[d][2]))) connector[d] = groupReps.get(k).get(1);
+				}
+				if (connector[d] == null) return false;
+			}
+			int meta = reps[0];
+			FakeWorld world = exporter.blockModels.world;
+			List<List<BlockModels.Face>> renders = new ArrayList<>();
+			// alone (just the post), connected on all sides (top looks), below the same, also connected (side looks)
+			for (int config = 0; config < 3; config++) {
+				world.clear();
+				world.set(AT[0], AT[1], AT[2], block, meta);
+				if (config == 2) world.set(AT[0], AT[1] + 1, AT[2], block, meta);
+				for (int layer = 0; config > 0 && layer < config; layer++) {
+					for (int d = 0; d < 4; d++) {
+						world.set(AT[0] + sides[d][0], AT[1] + layer, AT[2] + sides[d][2], connector[d].block, connector[d].meta);
+					}
+				}
+				try {
+					renders.add(exporter.blockModels.renderPrepared(model, AT));
+				} catch (Throwable t) {
+					return false;
+				}
+			}
+			List<BlockModels.Face> post = renders.get(0);
+			if (post.isEmpty() || post.stream().anyMatch(f -> sideOf(f) >= 0)) return false;
+			List<List<BlockModels.Face>> top = new ArrayList<>(), side = new ArrayList<>();
+			for (int d = 0; d < 4; d++) {
+				final int dd = d;
+				top.add(renders.get(1).stream().filter(f -> sideOf(f) == dd).toList());
+				side.add(renders.get(2).stream().filter(f -> sideOf(f) == dd).toList());
+				if (top.get(d).isEmpty() || side.get(d).isEmpty()) return false;
+			}
+
+			String base = PackExporter.modelBase(block) + "/";
+			JsonArray multipart = new JsonArray();
+			multipart.add(part("post", "true", base + exporter.blockModels.modelIndex(export, block, model, meta, post, false)));
+			for (int d = 0; d < 4; d++) {
+				multipart.add(part(names[d], "top", base + exporter.blockModels.modelIndex(export, block, model, meta, top.get(d), false)));
+				multipart.add(part(names[d], "side", base + exporter.blockModels.modelIndex(export, block, model, meta, side.get(d), false)));
+			}
+			JsonObject blockState = new JsonObject();
+			blockState.add("multipart", multipart);
+			exporter.finishBlock(block, export, null, blockState);
+			variantCount += multipart.size();
+
+			JsonObject entry = new JsonObject();
+			JsonArray pos = new JsonArray();
+			JsonArray groups = new JsonArray();
+			for (int k : kept) {
+				JsonArray p = new JsonArray();
+				positions.get(k).forEach(p::add);
+				pos.add(p);
+				groups.add(groupTable(groupOf.get(k)));
+			}
+			entry.add("positions", pos);
+			entry.add("groups", groups);
+			entry.addProperty("thinFence", true);
+			table.add(block.namespaceId().toString(), entry);
+			return true;
+		}
+
+		private static JsonObject part(String property, String value, String model) {
+			JsonObject when = new JsonObject();
+			when.addProperty(property, value);
+			JsonObject apply = new JsonObject();
+			apply.addProperty("model", model);
+			JsonObject part = new JsonObject();
+			part.add("when", when);
+			part.add("apply", apply);
+			return part;
+		}
+
+		/** Which side's piece a pane face belongs to (0-3: north, east, south, west), by its centre; -1 for the post. */
+		private static int sideOf(BlockModels.Face face) {
+			double x = 0, z = 0;
+			for (double[] c : face.corners()) { x += c[0] / 4; z += c[2] / 4; }
+			if (Math.abs(x - 8) <= 1.01 && Math.abs(z - 8) <= 1.01) return -1;
+			if (Math.abs(x - 8) >= Math.abs(z - 8)) return x > 8 ? 1 : 3;
+			return z > 8 ? 2 : 0;
 		}
 
 		private void finish() {
