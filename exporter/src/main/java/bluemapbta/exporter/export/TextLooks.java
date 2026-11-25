@@ -70,6 +70,7 @@ final class TextLooks {
 		var font = fr.getFont(); // the player's Font setting, as signs use it
 		if (!font.canRenderChar(c)) return null;
 		var tess = fr.getTessellator();
+		int frames = BlockEntityRecorder.frameDepth();
 		GLRenderer.pushFrame();
 		BlockEntityRecorder.start();
 		double advance;
@@ -83,7 +84,7 @@ final class TextLooks {
 			glyphs = BlockEntityRecorder.stop();
 		} finally {
 			if (BlockEntityRecorder.isActive()) BlockEntityRecorder.stop();
-			GLRenderer.popFrame();
+			BlockEntityRecorder.restoreFrames(frames);
 		}
 		JsonArray out = new JsonArray();
 		out.add(BlockEntityLooks.round(advance));

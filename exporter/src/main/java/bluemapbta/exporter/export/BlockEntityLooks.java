@@ -120,6 +120,8 @@ final class BlockEntityLooks {
 		TileEntity te = newTileEntity(block, meta, new TilePos(0, 0, 0), saved);
 		WorldClient world = mc.currentWorld;
 		mc.currentWorld = WorldEmpty.INSTANCE; // some renderers (flags, statues) read it directly
+		int frames = BlockEntityRecorder.frameDepth();
+		double[] offset = BlockEntityRecorder.tessellatorOffset();
 		GLRenderer.pushFrame();
 		BlockEntityRecorder.start();
 		try {
@@ -134,7 +136,8 @@ final class BlockEntityLooks {
 		} finally {
 			if (BlockEntityRecorder.isActive()) BlockEntityRecorder.stop();
 			GLRenderer.getTessellator().drawing = false;
-			GLRenderer.popFrame();
+			BlockEntityRecorder.restoreFrames(frames);
+			BlockEntityRecorder.restoreTessellatorOffset(offset);
 			mc.currentWorld = world;
 		}
 	}

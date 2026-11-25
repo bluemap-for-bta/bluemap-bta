@@ -82,7 +82,7 @@ final class NeighbourShapes {
 				world.set(AT[0], AT[1], AT[2], block, meta);
 				exporter.blockModels.tess.reset();
 				try {
-					model.render(exporter.blockModels.tess, world, new TilePos(AT[0], AT[1], AT[2]));
+					BlockModels.render(model, exporter.blockModels.tess, world, new TilePos(AT[0], AT[1], AT[2]));
 				} catch (Throwable ignored) {}
 			}
 		} finally {
@@ -474,7 +474,7 @@ final class NeighbourShapes {
 				if (c != null) world.set(AT[0] + p.get(0), AT[1] + p.get(1), AT[2] + p.get(2), c.block, c.meta);
 				tess.reset();
 				try {
-					model.render(tess, world, new TilePos(AT[0], AT[1], AT[2]));
+					BlockModels.render(model, tess, world, new TilePos(AT[0], AT[1], AT[2]));
 				} catch (Throwable t) {
 					return FAILED;
 				}

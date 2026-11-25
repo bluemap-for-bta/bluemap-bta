@@ -199,6 +199,82 @@ public final class BlockEntityRecorder {
 		boundName = saveName;
 	}
 
+	private static java.lang.reflect.Field[] offsetFields;
+
+	/**
+	 * The shared tessellator's translation offset ({@code TessellatorBase.offsetX/Y/Z}), or null if it can't be read.
+	 * BTA's {@code renderStandalone} shifts it by -0.5 and back after drawing; a model that throws in between (e.g. a
+	 * rotatable block asked for a state it has no texture for) leaves it shifted, and everything drawn with the shared
+	 * tessellator afterwards, the title screen's buttons included, is drawn off by that much.
+	 */
+	public static double[] tessellatorOffset() {
+		try {
+			Object tess = GLRenderer.getTessellator();
+			if (offsetFields == null) {
+				Class<?> base = Class.forName("net.minecraft.client.render.tessellator.TessellatorBase");
+				offsetFields = new java.lang.reflect.Field[3];
+				String[] names = {"offsetX", "offsetY", "offsetZ"};
+				for (int i = 0; i < 3; i++) {
+					offsetFields[i] = base.getDeclaredField(names[i]);
+					offsetFields[i].setAccessible(true);
+				}
+			}
+			if (!offsetFields[0].getDeclaringClass().isInstance(tess)) return null;
+			return new double[] {offsetFields[0].getDouble(tess), offsetFields[1].getDouble(tess), offsetFields[2].getDouble(tess)};
+		} catch (ReflectiveOperationException | RuntimeException e) {
+			return null;
+		}
+	}
+
+	/** Puts the shared tessellator's offset back to {@code offset} (from {@link #tessellatorOffset}). */
+	public static void restoreTessellatorOffset(double[] offset) {
+		double[] now = tessellatorOffset();
+		if (offset == null || now == null) return;
+		double dx = offset[0] - now[0], dy = offset[1] - now[1], dz = offset[2] - now[2];
+		if (dx != 0 || dy != 0 || dz != 0) {
+			((net.minecraft.client.render.tessellator.TessellatorBase) GLRenderer.getTessellator()).offsetTranslation(dx, dy, dz);
+		}
+	}
+
+	private static java.lang.reflect.Field stackIndex;
+	private static int unbalanced;
+	private static Object glRenderer;
+
+	/**
+	 * GLRenderer's frame depth (its private {@code stackIndex}), or -1 if it can't be read. Renderers push frames and
+	 * pop them again; one that throws halfway, or doesn't pop, would leave its transform for everything after it
+	 * (the title screen drawn offset).
+	 */
+	public static int frameDepth() {
+		try {
+			if (stackIndex == null) {
+				java.lang.reflect.Field instance = GLRenderer.class.getDeclaredField("instance");
+				instance.setAccessible(true);
+				glRenderer = instance.get(null);
+				stackIndex = GLRenderer.class.getDeclaredField("stackIndex");
+				stackIndex.setAccessible(true);
+			}
+			return stackIndex.getInt(glRenderer);
+		} catch (ReflectiveOperationException | RuntimeException e) {
+			return -1;
+		}
+	}
+
+	/** Pops frames until GLRenderer is back at {@code depth} (from {@link #frameDepth} before pushing); -1: one pop. */
+	public static void restoreFrames(int depth) {
+		if (depth < 0) {
+			GLRenderer.popFrame();
+			return;
+		}
+		int now = frameDepth();
+		if (now > depth + 1 && unbalanced++ < 5) {
+			bluemapbta.exporter.BlueMapClient.LOGGER.warn("BlueMap for BTA: a renderer left {} frame(s) pushed; popped them",
+					now - depth - 1, new Throwable("where"));
+		}
+		for (int i = 0; i < 64 && frameDepth() > depth; i++) GLRenderer.popFrame();
+		while (frameDepth() >= 0 && frameDepth() < depth) GLRenderer.pushFrame(); // a renderer popped too many
+	}
+
 	private static int multiply(int a, int b) {
 		int out = 0;
 		for (int shift = 0; shift < 32; shift += 8) {

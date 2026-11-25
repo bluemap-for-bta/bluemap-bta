@@ -279,7 +279,7 @@ final class BlockModels {
 
 	private List<RecordingTessellator.Vertex> renderVertices(BlockModel<?> model, FakeWorld in, int[] at) {
 		tess.reset();
-		model.render(tess, in, new TilePos(at[0], at[1], at[2]));
+		BlockModels.render(model, tess, in, new TilePos(at[0], at[1], at[2]));
 		return new ArrayList<>(tess.vertices());
 	}
 
@@ -317,11 +317,22 @@ final class BlockModels {
 		return renderPrepared(model, at);
 	}
 
+	/** Draws a block model; a model that leaves GLRenderer frames pushed (e.g. throwing halfway) has them popped. */
+	static void render(BlockModel<?> model, net.minecraft.client.render.tessellator.TessellatorGeneral tess,
+					   net.minecraft.core.world.WorldSource world, TilePos pos) {
+		int frames = BlockEntityRecorder.frameDepth();
+		try {
+			model.render(tess, world, pos);
+		} finally {
+			if (frames >= 0 && BlockEntityRecorder.frameDepth() != frames) BlockEntityRecorder.restoreFrames(frames);
+		}
+	}
+
 	/** Renders the block at {@code at} in the world as it is set up (the block and any neighbours). */
 	List<Face> renderPrepared(BlockModel<?> model, int[] at) {
 		TilePos pos = new TilePos(at[0], at[1], at[2]);
 		tess.reset();
-		model.render(tess, world, pos);
+		BlockModels.render(model, tess, world, pos);
 		List<RecordingTessellator.Vertex> vertices = new ArrayList<>(tess.vertices());
 
 		// Which faces BTA colours: draw again with a marker colour as the block's colour. (Asking the model is
@@ -334,7 +345,7 @@ final class BlockModels {
 			colors.addDispatch(block, MARKER_COLOR);
 			try {
 				tess.reset();
-				model.render(tess, world, pos);
+				BlockModels.render(model, tess, world, pos);
 				if (tess.vertices().size() == vertices.size()) marked = new ArrayList<>(tess.vertices());
 			} finally {
 				colors.addDispatch(block, original);

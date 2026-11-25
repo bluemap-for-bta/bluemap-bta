@@ -53,6 +53,8 @@ final class HeldItemLooks {
 		Minecraft mc = Minecraft.getMinecraft();
 		WorldClient world = mc.currentWorld;
 		mc.currentWorld = WorldEmpty.INSTANCE;
+		int frames = BlockEntityRecorder.frameDepth();
+		double[] offset = BlockEntityRecorder.tessellatorOffset();
 		GLRenderer.pushFrame();
 		BlockEntityRecorder.start();
 		try {
@@ -67,7 +69,8 @@ final class HeldItemLooks {
 		} finally {
 			if (BlockEntityRecorder.isActive()) BlockEntityRecorder.stop();
 			GLRenderer.getTessellator().drawing = false;
-			GLRenderer.popFrame();
+			BlockEntityRecorder.restoreFrames(frames);
+			BlockEntityRecorder.restoreTessellatorOffset(offset);
 			mc.currentWorld = world;
 		}
 	}
