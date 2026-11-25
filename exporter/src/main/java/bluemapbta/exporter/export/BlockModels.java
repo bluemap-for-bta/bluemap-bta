@@ -53,6 +53,11 @@ final class BlockModels {
 	final Set<IconCoordinate> usedIcons = new LinkedHashSet<>();
 	/** Icons whose tint mask only covers part of the texture: written a second time as a tinted overlay. */
 	private final Set<IconCoordinate> overlayIcons = new LinkedHashSet<>();
+	/** Textures with partly transparent pixels used by blocks BTA draws in its opaque pass (written as solid copies). */
+	private final Set<IconCoordinate> solidIcons = new LinkedHashSet<>();
+	private final Map<IconCoordinate, Boolean> partialAlpha = new HashMap<>();
+	/** BTA's alpha test in the opaque pass ({@code GLRenderer}'s default 0.1): fainter pixels aren't drawn. */
+	private static final int ALPHA_TEST = 26;
 	private final Map<IconCoordinate, MaskCoverage> maskCoverage = new HashMap<>();
 	private final List<String> warnings;
 	private final Map<String, BufferedImage> images;
@@ -131,7 +136,8 @@ final class BlockModels {
 				for (int i = 0; i < tints.length; i++) tints[i] = faceTint(faces.get(i), blockColor, model, meta);
 			}
 			JsonArray quads = new JsonArray();
-			for (int i = 0; i < faces.size(); i++) addQuads(quads, faces.get(i), tints[i] >= 0, light);
+			boolean opaquePass = model.renderLayer() == 0;
+			for (int i = 0; i < faces.size(); i++) addQuads(quads, faces.get(i), tints[i] >= 0, light, opaquePass);
 			if (extraQuads != null) quads.addAll(extraQuads);
 			if (recordTint) export.tintByMeta[meta] = recordedTint(block, meta, tints);
 
@@ -493,15 +499,41 @@ final class BlockModels {
 	}
 
 	/** Adds the face as one quad, or as an untinted base plus a tinted overlay where the tint mask is partial. */
-	private void addQuads(JsonArray quads, Face face, boolean tinted, int light) {
+	private void addQuads(JsonArray quads, Face face, boolean tinted, int light, boolean opaquePass) {
 		usedIcons.add(face.icon);
+		String texture = texturePath(face.icon, opaquePass);
 		if (tinted && mask(face.icon) == MaskCoverage.PARTIAL) {
-			quads.add(quad(face, texturePath(face.icon), false, light));
+			quads.add(quad(face, texture, false, light));
 			overlayIcons.add(face.icon);
 			quads.add(quad(face, overlayPath(face.icon), true, light));
 		} else {
-			quads.add(quad(face, texturePath(face.icon), tinted, light));
+			quads.add(quad(face, texture, tinted, light));
 		}
+	}
+
+	/**
+	 * The texture's name for a block drawn in BTA's opaque pass ({@code opaquePass}: render layer 0) or blended one.
+	 * The opaque pass doesn't blend: a pixel is drawn fully or (under the alpha test) not at all, so a texture with
+	 * partly transparent pixels (e.g. Signal Industries' fluids) gets a solid copy; BlueMap would blend it.
+	 */
+	String texturePath(IconCoordinate icon, boolean opaquePass) {
+		if (!opaquePass || !hasPartialAlpha(icon)) return texturePath(icon);
+		solidIcons.add(icon);
+		return PackExporter.NAMESPACE + ":block/solid/" + icon.namespaceId.namespace() + "/" + icon.namespaceId.value();
+	}
+
+	private boolean hasPartialAlpha(IconCoordinate icon) {
+		return partialAlpha.computeIfAbsent(icon, i -> {
+			BufferedImage color = atlas.layerImageMap.get("color");
+			if (color == null) return false;
+			for (int x = 0; x < i.width; x++) {
+				for (int y = 0; y < i.height; y++) {
+					int a = color.getRGB(i.iconX + x, i.iconY + y) >>> 24;
+					if (a != 0 && a != 255) return true;
+				}
+			}
+			return false;
+		});
 	}
 
 	private JsonObject quad(Face face, String texture, boolean tinted, int light) {
@@ -619,6 +651,16 @@ final class BlockModels {
 				}
 			}
 			images.put("assets/" + id.namespace() + "/textures/" + id.value() + ".png", image);
+			if (solidIcons.contains(icon)) {
+				BufferedImage solid = new BufferedImage(icon.width, icon.height, BufferedImage.TYPE_INT_ARGB);
+				for (int x = 0; x < icon.width; x++) {
+					for (int y = 0; y < icon.height; y++) {
+						int argb = image.getRGB(x, y);
+						solid.setRGB(x, y, (argb >>> 24) >= ALPHA_TEST ? argb | 0xFF000000 : 0);
+					}
+				}
+				images.put("assets/" + PackExporter.NAMESPACE + "/textures/block/solid/" + id.namespace() + "/" + id.value() + ".png", solid);
+			}
 			if (overlay != null)
 				images.put("assets/" + PackExporter.NAMESPACE + "/textures/block/tint_overlay/" + id.namespace() + "/" + id.value() + ".png", overlay);
 		});

@@ -42,7 +42,6 @@ final class BlockEntityLooks {
 	private final List<String> warnings;
 	/** Pack texture key by recorded texture (name + GL id), null if it couldn't be read. */
 	private final Map<String, String> textureKeys = new HashMap<>();
-	private Entity holder;
 
 	/**
 	 * @param images   pack images by zip path; recorded textures are added here
@@ -60,6 +59,51 @@ final class BlockEntityLooks {
 		return toModelQuads(block.namespaceId().toString(), record(block, meta, tag));
 	}
 
+	private static Entity holder;
+
+	/**
+	 * A tile entity of the block as it is once placed in a world: {@code saved} read by BTA's own loader (null:
+	 * nothing saved), position set, and initialised the way the Catalyst library does when a tile entity enters a
+	 * world (its {@code init(Block)}, used by Catalyst-based mods such as Signal Industries to set up multiblocks).
+	 * Mods' tile entities are also ticked once, as the world ticks every tile entity before it's drawn: some set up
+	 * what they look like there (e.g. Signal Industries' sensor conduits take their kind from the block). BTA's own
+	 * aren't: ticking moves things (a spawner's mob turns), and they don't need it.
+	 */
+	static TileEntity newTileEntity(Block<?> block, int meta, TilePos pos, CompoundTag saved) {
+		TileEntity te = block.entitySupplier.get();
+		if (saved != null) te.readAdditionalData(saved); // BTA's own loader sets the fields
+		te.tilePos = pos;
+		te.worldObj = WorldEmpty.INSTANCE;
+		if (holder == null) holder = new EntityItem(WorldEmpty.INSTANCE);
+		te.carriedBlock = new CarriedBlock(holder, block, meta, te); // getBlock()/getBlockMeta() read it first
+		initialise(te, block);
+		if (!te.getClass().getName().startsWith("net.minecraft.")) {
+			try {
+				te.tick();
+			} catch (Throwable ignored) {
+				// as far as it got
+			}
+		}
+		return te;
+	}
+
+	private static void initialise(TileEntity te, Block<?> block) {
+		java.lang.reflect.Method init;
+		try {
+			init = te.getClass().getMethod("init", Block.class);
+		} catch (NoSuchMethodException e) {
+			return;
+		}
+		try {
+			try {
+				te.getClass().getMethod("setInitialized").invoke(te);
+			} catch (NoSuchMethodException ignored) {}
+			init.invoke(te, block);
+		} catch (Throwable t) {
+			// left as it is: recording reports it if the renderer can't cope
+		}
+	}
+
 	/** True if the block has a tile entity that BTA draws with a renderer. */
 	static boolean hasRenderer(Block<?> block) {
 		if (block.entitySupplier == null) return false;
@@ -73,12 +117,7 @@ final class BlockEntityLooks {
 	/** Records BTA's renderer drawing the block's tile entity ({@code saved}: its saved data, or null for none). */
 	List<BlockEntityRecorder.Quad> record(Block<?> block, int meta, CompoundTag saved) {
 		Minecraft mc = Minecraft.getMinecraft();
-		TileEntity te = block.entitySupplier.get();
-		if (saved != null) te.readAdditionalData(saved); // BTA's own loader sets the fields
-		te.tilePos = new TilePos(0, 0, 0);
-		te.worldObj = WorldEmpty.INSTANCE;
-		if (holder == null) holder = new EntityItem(WorldEmpty.INSTANCE);
-		te.carriedBlock = new CarriedBlock(holder, block, meta, te); // getBlock()/getBlockMeta() read it first
+		TileEntity te = newTileEntity(block, meta, new TilePos(0, 0, 0), saved);
 		WorldClient world = mc.currentWorld;
 		mc.currentWorld = WorldEmpty.INSTANCE; // some renderers (flags, statues) read it directly
 		GLRenderer.pushFrame();
@@ -112,6 +151,14 @@ final class BlockEntityLooks {
 			if ("other".equals(q.blend()) || q.source().equals("font")) continue;
 			String texture = textureKey(q);
 			if (texture != null && "multiply".equals(q.blend())) texture = multiplied(texture);
+			// drawn see-through (e.g. Catalyst's preview of a multiblock's missing blocks): the alpha goes into the texture
+			int alpha = q.argb() >>> 24;
+			boolean seeThrough = texture != null && "alpha".equals(q.blend()) && alpha < 255;
+			if (seeThrough) texture = faded(texture, alpha);
+			// a see-through face in another block's space (a preview of a block to place there) is hidden where that
+			// space is taken, as previews are in the game
+			int[] cell = seeThrough ? otherCell(q.xyz()) : null;
+			int first = out.size();
 			if (texture == null) continue;
 			float[] uv = q.uv();
 			if (q.texture().startsWith("atlas:")) {
@@ -141,8 +188,29 @@ final class BlockEntityLooks {
 				out.add(quad(q.xyz(), uv, overlay, false, color, colorizer));
 				if (!q.cull()) out.add(quad(q.xyz(), uv, overlay, true, color, colorizer));
 			}
+			if (cell != null) {
+				for (int i = first; i < out.size(); i++) {
+					JsonArray offset = new JsonArray();
+					for (int c : cell) offset.add(c);
+					out.get(i).getAsJsonObject().add("hideIfOccupied", offset);
+				}
+			}
 		}
 		return out;
+	}
+
+	/**
+	 * The block offset the quad's centre lies in (block units), or null for the block's own space. (Faces just past
+	 * the block, e.g. a spawner's spider reaching below its cage, then only hide where that space is taken, and they'd
+	 * be inside that block.)
+	 */
+	private static int[] otherCell(float[] xyz) {
+		int[] cell = new int[3];
+		for (int a = 0; a < 3; a++) {
+			float centre = (xyz[a] + xyz[3 + a] + xyz[6 + a] + xyz[9 + a]) / 4;
+			cell[a] = (int) Math.floor(centre);
+		}
+		return cell[0] == 0 && cell[1] == 0 && cell[2] == 0 ? null : cell;
 	}
 
 	/**
@@ -260,6 +328,26 @@ final class BlockEntityLooks {
 			}
 		}
 		images.put(path.substring(0, path.length() - 4) + "_multiply.png", out);
+		textureKeys.put(key, key);
+		return key;
+	}
+
+	/** A copy of the texture with its alpha scaled by {@code alpha} (0-255): BlueMap has no per-face opacity. */
+	private String faded(String texture, int alpha) {
+		String key = texture + "_a" + alpha;
+		if (textureKeys.containsValue(key)) return key;
+		String path = "assets/" + PackExporter.NAMESPACE + "/textures/" + texture.substring(PackExporter.NAMESPACE.length() + 1) + ".png";
+		BufferedImage source = images.get(path);
+		if (source == null) return texture;
+		BufferedImage out = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_ARGB);
+		for (int y = 0; y < source.getHeight(); y++) {
+			for (int x = 0; x < source.getWidth(); x++) {
+				int argb = source.getRGB(x, y);
+				int a = (int) Math.round((argb >>> 24) * alpha / 255.0);
+				out.setRGB(x, y, a << 24 | argb & 0xFFFFFF);
+			}
+		}
+		images.put(path.substring(0, path.length() - 4) + "_a" + alpha + ".png", out);
 		textureKeys.put(key, key);
 		return key;
 	}

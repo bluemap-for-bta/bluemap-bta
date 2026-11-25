@@ -33,6 +33,8 @@ public final class FakeWorld implements WorldSource {
 	private record Entry(Block<?> block, int meta) {}
 
 	private final Map<Long, Entry> blocks = new HashMap<>();
+	/** Tile entities made on demand for blocks that have one (as a real world has), by position. */
+	private final Map<Long, TileEntity> tileEntities = new HashMap<>();
 
 	/** Climate of the fake world (also used to sample colormaps). */
 	public static final double TEMPERATURE = 0.5, HUMIDITY = 0.5;
@@ -52,10 +54,13 @@ public final class FakeWorld implements WorldSource {
 
 	public void clear() {
 		blocks.clear();
+		tileEntities.clear();
 	}
 
 	public void set(int x, int y, int z, Block<?> block, int meta) {
-		blocks.put(key(x, y, z), new Entry(block, meta));
+		long key = key(x, y, z);
+		blocks.put(key, new Entry(block, meta));
+		tileEntities.remove(key);
 	}
 
 	/** Called with every position whose block is read (null: no listener). */
@@ -74,7 +79,22 @@ public final class FakeWorld implements WorldSource {
 		return e == null ? Blocks.AIR : e.block;
 	}
 
-	@Override public TileEntity getTileEntity(TilePosc pos) { get(pos); return null; }
+	/**
+	 * A fresh tile entity (nothing saved) for a block that has one, as a world has wherever such a block is: some
+	 * mods' block models read it (e.g. Signal Industries' multi conduit).
+	 */
+	@Override
+	public TileEntity getTileEntity(TilePosc pos) {
+		Entry e = get(pos);
+		if (e == null || e.block.entitySupplier == null) return null;
+		return tileEntities.computeIfAbsent(key(pos.x(), pos.y(), pos.z()), k -> {
+			try {
+				return BlockEntityLooks.newTileEntity(e.block, e.meta, new TilePos(pos.x(), pos.y(), pos.z()), null);
+			} catch (Throwable t) {
+				return null;
+			}
+		});
+	}
 	@Override public float getBrightness(TilePosc pos, int i) { return 1f; }
 	@Override public byte getLightIndex(TilePosc pos, int i) { return 15; }
 	@Override public float getLightBrightness(TilePosc pos) { return 1f; }

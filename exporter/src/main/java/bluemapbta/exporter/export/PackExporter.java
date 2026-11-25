@@ -49,7 +49,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	static final int FORMAT = 35;
+	static final int FORMAT = 38;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -273,6 +273,7 @@ public final class PackExporter {
 				modelCount++;
 			} catch (Throwable t) {
 				warnings.add(key + ": " + t);
+				skipped.add(key);
 			}
 			nextBlock();
 			return;
@@ -310,6 +311,7 @@ public final class PackExporter {
 			if (!shapes.addIfDependent(block, model, current)) finishBlock(block, current, null);
 		} catch (Throwable t) {
 			warnings.add(key + ": " + t);
+			skipped.add(key); // not written: the placeholder pack stays the fallback
 		}
 		nextBlock();
 	}
@@ -628,9 +630,10 @@ public final class PackExporter {
 		NamespaceID id = block.namespaceId();
 		String modelPath = NAMESPACE + ":extracted/" + id.namespace() + "/" + id.value() + "/fluid";
 		JsonObject textures = new JsonObject();
-		textures.addProperty("particle", BlockModels.texturePath(still));
-		textures.addProperty("still", BlockModels.texturePath(still));
-		textures.addProperty("flow", BlockModels.texturePath(flow));
+		boolean opaquePass = model.renderLayer() == 0;
+		textures.addProperty("particle", blockModels.texturePath(still, opaquePass));
+		textures.addProperty("still", blockModels.texturePath(still, opaquePass));
+		textures.addProperty("flow", blockModels.texturePath(flow, opaquePass));
 		JsonObject modelJson = new JsonObject();
 		modelJson.add("textures", textures);
 		files.put("assets/" + NAMESPACE + "/models/extracted/" + id.namespace() + "/" + id.value() + "/fluid.json", GSON.toJson(modelJson));

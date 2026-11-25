@@ -25,8 +25,9 @@ public final class BlockEntityRecorder {
 
 	/**
 	 * One recorded quad: 4 corners (x, y, z), their texture coordinates (u, v, 0-1 of the texture), colour;
-	 * {@code cull}: one-sided; {@code blend}: how it's blended onto what's behind: null (opaque or plain transparency),
-	 * {@code "multiply"} (e.g. sign pictures) or {@code "other"}.
+	 * {@code cull}: one-sided; {@code blend}: how it's blended onto what's behind: null (blending off),
+	 * {@code "alpha"} (plain transparency: the colour's alpha counts), {@code "multiply"} (e.g. sign pictures) or
+	 * {@code "other"}.
 	 */
 	public record Quad(String texture, int glTexture, float[] xyz, float[] uv, int argb, boolean cull,
 					   String blend, String source) {}
@@ -117,7 +118,8 @@ public final class BlockEntityRecorder {
 		if (GLRenderer.isStateEnabled(State.BLEND)) {
 			BlendFactor src = GLRenderer.getBlendSFactor(), dst = GLRenderer.getBlendDFactor();
 			if (src == BlendFactor.ZERO && dst == BlendFactor.SRC_COLOR) blend = "multiply";
-			else if (!(src == BlendFactor.SRC_ALPHA && dst == BlendFactor.ONE_MINUS_SRC_ALPHA)) blend = "other";
+			else if (src == BlendFactor.SRC_ALPHA && dst == BlendFactor.ONE_MINUS_SRC_ALPHA) blend = "alpha";
+			else blend = "other";
 		}
 		Vector3f p = new Vector3f();
 		int[] order = {0, 1, 2, 5};
