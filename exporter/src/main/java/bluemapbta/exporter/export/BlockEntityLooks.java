@@ -213,6 +213,22 @@ final class BlockEntityLooks {
 		return cell[0] == 0 && cell[1] == 0 && cell[2] == 0 ? null : cell;
 	}
 
+	/** A hash of everything {@link #toModelQuads} reads from a recording, to convert identical recordings once. */
+	static long recordingHash(List<BlockEntityRecorder.Quad> quads) {
+		long h = 1125899906842597L;
+		for (BlockEntityRecorder.Quad q : quads) {
+			h = 31 * h + q.texture().hashCode();
+			h = 31 * h + q.glTexture();
+			for (float f : q.xyz()) h = 31 * h + Float.floatToIntBits(f);
+			for (float f : q.uv()) h = 31 * h + Float.floatToIntBits(f);
+			h = 31 * h + q.argb();
+			h = 31 * h + (q.cull() ? 1 : 0);
+			h = 31 * h + (q.blend() == null ? 0 : q.blend().hashCode());
+			h = 31 * h + q.source().hashCode();
+		}
+		return h * 31 + quads.size();
+	}
+
 	/**
 	 * Identifies a look for reusing models: coordinates rounded to 1/100 model unit, so the same look rendered at an
 	 * angle past 360 degrees (e.g. statue meta 21 = meta 5) isn't a new model over float noise.

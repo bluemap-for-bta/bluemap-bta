@@ -132,6 +132,8 @@ public final class PackExporter {
 	 */
 	/** Time spent per phase (main thread), for the log: see {@link #PHASES}. */
 	private final long[] phaseNanos = new long[6];
+	/** Time spent per block (first pass) and its longest single step, for the slowest-blocks log line. */
+	private final Map<String, long[]> blockNanos = new HashMap<>();
 	private static final String[] PHASES = {"blocks", "saved block entity data", "font", "item looks", "neighbour shapes", "texture copies"};
 	private int steps;
 
@@ -163,7 +165,16 @@ public final class PackExporter {
 	private boolean stepOnce() {
 		{
 			if (blockIndex < blocks.size()) {
-				stepBlock(blocks.get(blockIndex));
+				Block<?> stepped = blocks.get(blockIndex);
+				long t = System.nanoTime();
+				try {
+					stepBlock(stepped);
+				} finally {
+					long took = System.nanoTime() - t;
+					long[] total = blockNanos.computeIfAbsent(stepped.namespaceId().toString(), k -> new long[2]);
+					total[0] += took;
+					total[1] = Math.max(total[1], took);
+				}
 				return false;
 			}
 			// the font (for text on signs)
@@ -410,6 +421,14 @@ public final class PackExporter {
 			phases.append(i == 0 ? "" : ", ").append(PHASES[i]).append(' ').append(phaseNanos[i] / 1_000_000).append(" ms");
 		}
 		String timing = String.format("export work %d ms over %d frames (%s)", busy / 1_000_000, steps, phases);
+		StringBuilder slowest = new StringBuilder();
+		blockNanos.entrySet().stream()
+				.filter(e -> e.getValue()[0] >= 1_000_000_000L)
+				.sorted((a, b) -> Long.compare(b.getValue()[0], a.getValue()[0]))
+				.limit(15)
+				.forEach(e -> slowest.append(slowest.length() == 0 ? "" : ", ").append(e.getKey()).append(' ')
+						.append(e.getValue()[0] / 1_000_000).append(" ms (longest step ").append(e.getValue()[1] / 1_000_000).append(" ms)"));
+		if (slowest.length() > 0) BlueMapClient.LOGGER.info("BlueMap for BTA: slowest blocks: {}", slowest);
 		int exported = exportedKeys.size();
 
 		Thread writer = new Thread(() -> {
@@ -447,6 +466,9 @@ public final class PackExporter {
 		final Map<String, Integer> modelIndex = new HashMap<>();
 		/** Model index by exact render (see {@link BlockModels#renderKey}), to skip rebuilding identical meta values. */
 		final Map<String, Integer> modelIndexByRender = new HashMap<>();
+		/** Tile entity looks by recording (see {@link BlockEntityLooks#recordingHash}), and their look keys. */
+		final Map<Long, JsonArray> blockEntityLookByRecording = new HashMap<>();
+		final Map<JsonArray, String> blockEntityLookKeys = new IdentityHashMap<>();
 		final List<String> models = new ArrayList<>();
 		final int[] modelIndexByMeta = new int[META_VALUES];
 		/** Tint per metadata value (RGB), or -1 if none. */
@@ -532,13 +554,22 @@ public final class PackExporter {
 		JsonArray blockEntityQuads = null;
 		if (export.hasBlockEntity) {
 			try {
-				blockEntityQuads = blockEntityLooks.toModelQuads(block.namespaceId().toString(), blockEntityLooks.record(block, meta, null));
+				// meta values often record exactly the same (a multiblock preview of tens of thousands of faces looks
+				// the same for every meta with the same facing): convert each distinct recording once
+				List<BlockEntityRecorder.Quad> recorded = blockEntityLooks.record(block, meta, null);
+				long hash = BlockEntityLooks.recordingHash(recorded);
+				blockEntityQuads = export.blockEntityLookByRecording.get(hash);
+				if (blockEntityQuads == null) {
+					blockEntityQuads = blockEntityLooks.toModelQuads(block.namespaceId().toString(), recorded);
+					export.blockEntityLookByRecording.put(hash, blockEntityQuads);
+				}
 			} catch (Throwable t) {
 				export.hasBlockEntity = false;
 				warnings.add(block.namespaceId() + ": recording its tile entity failed: " + t);
 			}
 		}
-		String renderKey = BlockModels.renderKey(faces, tints, particle, ao) + (blockEntityQuads == null ? "" : "|te" + BlockEntityLooks.lookKey(blockEntityQuads));
+		String renderKey = BlockModels.renderKey(faces, tints, particle, ao) + (blockEntityQuads == null ? ""
+				: "|te" + export.blockEntityLookKeys.computeIfAbsent(blockEntityQuads, BlockEntityLooks::lookKey));
 		Integer known = export.modelIndexByRender.get(renderKey);
 		if (known != null) {
 			export.modelIndexByMeta[meta] = known;
