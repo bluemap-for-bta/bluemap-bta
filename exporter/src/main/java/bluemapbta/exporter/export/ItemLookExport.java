@@ -35,7 +35,15 @@ final class ItemLookExport {
 				int d = damage;
 				work.add(() -> {
 					if (d > 0 && first[0] == null) return; // damage 0 failed: skip the item
-					JsonArray quads = heldItems.itemQuads(new net.minecraft.core.item.ItemStack(item, 1, d));
+					JsonArray quads;
+					try {
+						quads = heldItems.itemQuads(new net.minecraft.core.item.ItemStack(item, 1, d));
+					} catch (RuntimeException e) {
+						// a damage value the item's model doesn't handle (e.g. a rotatable block's texture table
+						// only covers its real states): it never occurs in the game, the item keeps its damage-0 look
+						if (d > 0) return;
+						throw e;
+					}
 					if (quads.isEmpty()) return;
 					String look = BlockEntityLooks.lookKey(quads);
 					if (d == 0) first[0] = look;

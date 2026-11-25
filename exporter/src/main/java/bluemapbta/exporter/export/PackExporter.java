@@ -134,6 +134,8 @@ public final class PackExporter {
 	private final long[] phaseNanos = new long[6];
 	/** Time spent per block (first pass) and its longest single step, for the slowest-blocks log line. */
 	private final Map<String, long[]> blockNanos = new HashMap<>();
+	/** Per block: meta values its model couldn't draw (given meta 0's look). */
+	private final Map<String, Integer> undrawableMetas = new TreeMap<>();
 	private static final String[] PHASES = {"blocks", "saved block entity data", "font", "item looks", "neighbour shapes", "texture copies"};
 	private int steps;
 
@@ -196,7 +198,10 @@ public final class PackExporter {
 					item.run();
 				} catch (Throwable t) {
 					String warning = "recording an item look failed: " + t;
-					if (!warnings.contains(warning)) warnings.add(warning);
+					if (!warnings.contains(warning)) {
+						warnings.add(warning);
+						BlueMapClient.LOGGER.warn("BlueMap for BTA: recording an item look failed", t);
+					}
 				}
 				return false;
 			}
@@ -314,7 +319,17 @@ public final class PackExporter {
 				return;
 			}
 			if (meta < META_VALUES) {
-				exportMeta(current, block, model, meta);
+				try {
+					exportMeta(current, block, model, meta);
+				} catch (RuntimeException e) {
+					// a meta value the block's model can't draw (e.g. a rotatable block's texture table only covers its
+					// real states): it never occurs in the game; it gets meta 0's look instead of losing the block
+					if (meta == 0) throw e;
+					current.modelIndexByMeta[meta] = current.modelIndexByMeta[0];
+					current.yRotationByMeta[meta] = current.yRotationByMeta[0];
+					current.tintByMeta[meta] = current.tintByMeta[0];
+					undrawableMetas.merge(key, 1, Integer::sum);
+				}
 				if (++meta < META_VALUES || !current.fieldWork.isEmpty()) return;
 			}
 			current.cullsIdentical = blockModels.cullsIdentical(block, model);
@@ -323,6 +338,7 @@ public final class PackExporter {
 		} catch (Throwable t) {
 			warnings.add(key + ": " + t);
 			skipped.add(key); // not written: the placeholder pack stays the fallback
+			BlueMapClient.LOGGER.warn("BlueMap for BTA: exporting {} failed", key, t);
 		}
 		nextBlock();
 	}
@@ -429,6 +445,8 @@ public final class PackExporter {
 				.forEach(e -> slowest.append(slowest.length() == 0 ? "" : ", ").append(e.getKey()).append(' ')
 						.append(e.getValue()[0] / 1_000_000).append(" ms (longest step ").append(e.getValue()[1] / 1_000_000).append(" ms)"));
 		if (slowest.length() > 0) BlueMapClient.LOGGER.info("BlueMap for BTA: slowest blocks: {}", slowest);
+		if (!undrawableMetas.isEmpty())
+			BlueMapClient.LOGGER.info("BlueMap for BTA: meta values the block's model can't draw (not used in the game; drawn like meta 0): {}", undrawableMetas);
 		int exported = exportedKeys.size();
 
 		Thread writer = new Thread(() -> {
