@@ -67,7 +67,7 @@ final class NeighbourShapes {
 	boolean addIfDependent(Block<?> block, BlockModel<?> model, PackExporter.BlockExport export) {
 		int[] reps = representativeMetas(export.modelIndexByMeta);
 		Set<List<Integer>> positions = new TreeSet<>(Comparator.comparing(Object::toString));
-		FakeWorld world = exporter.world;
+		FakeWorld world = exporter.blockModels.world;
 		world.readListener = pos -> {
 			int dx = pos.x() - AT[0], dy = pos.y() - AT[1], dz = pos.z() - AT[2];
 			if (dx == 0 && dy == 0 && dz == 0) return;
@@ -79,9 +79,9 @@ final class NeighbourShapes {
 			for (int meta : reps) {
 				world.clear();
 				world.set(AT[0], AT[1], AT[2], block, meta);
-				exporter.tess.reset();
+				exporter.blockModels.tess.reset();
 				try {
-					model.render(exporter.tess, world, new TilePos(AT[0], AT[1], AT[2]));
+					model.render(exporter.blockModels.tess, world, new TilePos(AT[0], AT[1], AT[2]));
 				} catch (Throwable ignored) {}
 			}
 		} finally {
@@ -269,7 +269,7 @@ final class NeighbourShapes {
 
 		private void stepCombination() {
 			int meta = reps[rep];
-			FakeWorld world = exporter.world;
+			FakeWorld world = exporter.blockModels.world;
 			world.clear();
 			world.set(AT[0], AT[1], AT[2], block, meta);
 			StringBuilder code = new StringBuilder().append(export.modelIndexByMeta[meta]);
@@ -283,9 +283,9 @@ final class NeighbourShapes {
 				Candidate c = groupReps.get(kept.get(k)).get(group);
 				world.set(AT[0] + p.get(0), AT[1] + p.get(1), AT[2] + p.get(2), c.block, c.meta);
 			}
-			List<PackExporter.Face> faces;
+			List<BlockModels.Face> faces;
 			try {
-				faces = exporter.renderPrepared(model, AT);
+				faces = exporter.blockModels.renderPrepared(model, AT);
 			} catch (Throwable t) {
 				faces = null;
 			}
@@ -293,7 +293,7 @@ final class NeighbourShapes {
 			if (faces == null) {
 				index = export.modelIndexByMeta[meta];
 			} else {
-				index = exporter.modelIndex(export, block, model, meta, faces, false);
+				index = exporter.blockModels.modelIndex(export, block, model, meta, faces, false);
 			}
 			JsonObject variant = new JsonObject();
 			variant.addProperty("model", PackExporter.modelBase(block) + "/" + index);
@@ -367,8 +367,8 @@ final class NeighbourShapes {
 		 * {@code p}. {@link #FAILED} if rendering fails.
 		 */
 		private long renderHash(List<Integer> p, Candidate c, int meta) {
-			FakeWorld world = exporter.world;
-			RecordingTessellator tess = exporter.tess;
+			FakeWorld world = exporter.blockModels.world;
+			RecordingTessellator tess = exporter.blockModels.tess;
 			{
 				world.clear();
 				world.set(AT[0], AT[1], AT[2], block, meta);
