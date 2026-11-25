@@ -57,7 +57,9 @@ The exporter can be removed once you have the pack. Make a new one after adding 
 | `config/bluemap-bta/bta-registry.json` | Written on every start: BTA's blocks, biomes and dimensions for the renderer |
 | `bluemap-bta/` | Resource packs, rendered tiles, the web app |
 
-Map files are created for the overworld, the nether and the Drift. Caves below sea level are hidden on the overworld
+Map files are created for the overworld, the nether and the Drift, and for any dimension added later (e.g. by a
+content mod) when the server next starts. To not get a map for a dimension, delete its file and list the dimension in
+`skip-new-dimensions` in `core.conf`. Caves below sea level are hidden on the overworld
 map, the nether map hides the roof; see the comments in each file.
 
 ## Commands
