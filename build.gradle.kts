@@ -89,6 +89,7 @@ allprojects {
 			"version" to modVersion,
 			"fabricloader" to rootProject.libs.versions.loader.get(),
 			"halplibe" to rootProject.libs.versions.halplibe.get(),
+			"bta" to btaVersion,
 			"java" to javaVersion.toString()
 		)
 		inputs.properties(resourceMap)

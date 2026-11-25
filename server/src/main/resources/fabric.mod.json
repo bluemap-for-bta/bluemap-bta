@@ -16,6 +16,7 @@
 	],
 	"depends": {
 		"fabricloader": ">=${fabricloader}",
+		"minecraft": "${bta}",
 		"java": ">=${java}",
 		"bluemap-bta-engine": "*",
 		"bluemap-bta-registry-export": "*"

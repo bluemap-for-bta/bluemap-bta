@@ -8,6 +8,7 @@
 	"environment": "*",
 	"depends": {
 		"fabricloader": ">=${fabricloader}",
+		"minecraft": "${bta}",
 		"java": ">=${java}"
 	}
 }

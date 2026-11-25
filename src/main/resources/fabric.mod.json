@@ -9,6 +9,7 @@
 	"environment": "*",
 	"depends": {
 		"fabricloader": ">=${fabricloader}",
+		"minecraft": "${bta}",
 		"halplibe": ">=${halplibe}",
 		"java": ">=${java}"
 	}

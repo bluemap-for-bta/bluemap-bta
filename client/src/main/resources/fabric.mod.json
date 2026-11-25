@@ -16,6 +16,7 @@
 	},
 	"depends": {
 		"fabricloader": ">=${fabricloader}",
+		"minecraft": "${bta}",
 		"java": ">=${java}",
 		"halplibe": ">=${halplibe}"
 	}
