@@ -1,6 +1,6 @@
-package bluemapbta.client.mixin;
+package bluemapbta.exporter.mixin;
 
-import bluemapbta.client.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.BlockEntityRecorder;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.client.render.EntityRendererDispatcher;

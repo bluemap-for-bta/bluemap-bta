@@ -1,6 +1,6 @@
-package bluemapbta.client;
+package bluemapbta.exporter;
 
-import bluemapbta.client.export.PackExporter;
+import bluemapbta.exporter.export.PackExporter;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class BlueMapClient implements ClientModInitializer {
 
-	public static final String MOD_ID = "bluemap-bta-client";
+	public static final String MOD_ID = "bluemap-bta-exporter";
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	/**

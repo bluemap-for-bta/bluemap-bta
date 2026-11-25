@@ -1,17 +1,17 @@
 {
 	"schemaVersion": 1,
-	"id": "bluemap-bta-client",
+	"id": "bluemap-bta-exporter",
 	"version": "${version}",
-	"name": "BlueMap for BTA: Client",
+	"name": "BlueMap for BTA: Exporter",
 	"description": "Exports BTA's block models and textures (mods included) as a resource pack for BlueMap for BTA: bluemap-bta/bluemap-bta-resources-<hash>.zip in the instance folder.",
 	"license": "MIT",
 	"environment": "client",
 	"mixins": [
-		"bluemap-bta-client.mixins.json"
+		"bluemap-bta-exporter.mixins.json"
 	],
 	"entrypoints": {
 		"client": [
-			"bluemapbta.client.BlueMapClient"
+			"bluemapbta.exporter.BlueMapClient"
 		]
 	},
 	"depends": {

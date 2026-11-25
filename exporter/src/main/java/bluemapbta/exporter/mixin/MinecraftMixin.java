@@ -1,6 +1,6 @@
-package bluemapbta.client.mixin;
+package bluemapbta.exporter.mixin;
 
-import bluemapbta.client.BlueMapClient;
+import bluemapbta.exporter.BlueMapClient;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

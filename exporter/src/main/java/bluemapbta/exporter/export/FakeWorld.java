@@ -1,4 +1,4 @@
-package bluemapbta.client.export;
+package bluemapbta.exporter.export;
 
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.Blocks;

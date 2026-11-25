@@ -1,6 +1,6 @@
-package bluemapbta.client.export;
+package bluemapbta.exporter.export;
 
-import bluemapbta.client.BlueMapClient;
+import bluemapbta.exporter.BlueMapClient;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.client.render.block.model.BlockModel;

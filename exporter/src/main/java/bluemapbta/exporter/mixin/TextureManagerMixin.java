@@ -1,6 +1,6 @@
-package bluemapbta.client.mixin;
+package bluemapbta.exporter.mixin;
 
-import bluemapbta.client.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.BlockEntityRecorder;
 import net.minecraft.client.render.TextureManager;
 import net.minecraft.client.render.texture.Texture;
 import org.spongepowered.asm.mixin.Mixin;

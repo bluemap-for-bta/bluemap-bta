@@ -1,6 +1,6 @@
-package bluemapbta.client.mixin;
+package bluemapbta.exporter.mixin;
 
-import bluemapbta.client.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.BlockEntityRecorder;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Final;

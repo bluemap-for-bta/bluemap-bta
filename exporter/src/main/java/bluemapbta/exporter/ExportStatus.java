@@ -1,4 +1,4 @@
-package bluemapbta.client;
+package bluemapbta.exporter;
 
 import net.minecraft.client.Minecraft;
 

@@ -1,6 +1,6 @@
-package bluemapbta.client.mixin;
+package bluemapbta.exporter.mixin;
 
-import bluemapbta.client.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.BlockEntityRecorder;
 import net.minecraft.client.render.renderer.DrawMode;
 import net.minecraft.client.render.tessellator.TessellatorShader;
 import org.spongepowered.asm.mixin.Mixin;

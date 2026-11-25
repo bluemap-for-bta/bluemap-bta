@@ -1,7 +1,7 @@
 {
 	"required": true,
 	"minVersion": "0.8",
-	"package": "bluemapbta.client.mixin",
+	"package": "bluemapbta.exporter.mixin",
 	"compatibilityLevel": "JAVA_${java}",
 	"injectors": {
 		"defaultRequire": 1

@@ -1,6 +1,6 @@
-// The client side: currently the Phase 4 renderer-capture spike.
+// The exporter: a client-only mod, shipped as its own jar (see the root build), that exports the resource pack.
 
-// Development-only runtime for `./gradlew :client:runClient` (same as the BTA example mod template); none of this
+// Development-only runtime for `./gradlew :exporter:runClient` (same as the BTA example mod template); none of this
 // ends up in the mod jar. Natives are picked for the machine running the build.
 val lwjglNatives = System.getProperty("os.name").let { name ->
 	val arch = System.getProperty("os.arch")

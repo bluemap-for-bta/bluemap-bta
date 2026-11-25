@@ -111,7 +111,16 @@ allprojects {
 	}
 }
 
-// The root jar is the one users install: it nests every module jar.
+// Two jars to install. The root jar is the server mod: it nests the server-side modules. The exporter module is its
+// own small client mod (bluemap-bta-exporter-<version>.jar, built next to the root jar): players put it in their
+// client to export the resource pack, admins copy the pack to the server.
+val exporterModule = ":exporter"
 dependencies {
-	subprojects.forEach { "include"(project(it.path)) }
+	subprojects.filter { it.path != exporterModule }.forEach { "include"(project(it.path)) }
 }
+
+project(exporterModule) {
+	extensions.configure<BasePluginExtension> { archivesName = "bluemap-bta-exporter" }
+	tasks.named<Jar>("jar") { destinationDirectory = rootProject.layout.buildDirectory.dir("libs") }
+}
+tasks.named("build") { dependsOn("$exporterModule:build") }

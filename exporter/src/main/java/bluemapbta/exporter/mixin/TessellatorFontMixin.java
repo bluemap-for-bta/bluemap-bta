@@ -1,6 +1,6 @@
-package bluemapbta.client.mixin;
+package bluemapbta.exporter.mixin;
 
-import bluemapbta.client.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.BlockEntityRecorder;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.client.render.tessellator.TessellatorFont;
 import org.spongepowered.asm.mixin.Final;

@@ -1,4 +1,4 @@
-package bluemapbta.client.export;
+package bluemapbta.exporter.export;
 
 import net.minecraft.client.render.renderer.BlendFactor;
 import net.minecraft.client.render.renderer.GLRenderer;

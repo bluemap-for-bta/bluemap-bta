@@ -1,6 +1,6 @@
-package bluemapbta.client.export;
+package bluemapbta.exporter.export;
 
-import bluemapbta.client.BlueMapClient;
+import bluemapbta.exporter.BlueMapClient;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;

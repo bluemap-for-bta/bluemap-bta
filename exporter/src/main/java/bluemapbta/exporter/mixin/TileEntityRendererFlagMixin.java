@@ -1,6 +1,6 @@
-package bluemapbta.client.mixin;
+package bluemapbta.exporter.mixin;
 
-import bluemapbta.client.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.BlockEntityRecorder;
 import net.minecraft.client.render.tileentity.TileEntityRendererFlag;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.wind.WindProvider;

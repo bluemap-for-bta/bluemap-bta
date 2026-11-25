@@ -20,4 +20,4 @@ includeBuild("../bluemap") {
 include("engine")
 include("server")
 include("registry-export")
-include("client")
+include("exporter")
