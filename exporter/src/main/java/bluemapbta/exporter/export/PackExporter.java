@@ -49,7 +49,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	static final int FORMAT = 39;
+	static final int FORMAT = 42;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -378,7 +378,7 @@ public final class PackExporter {
 		}
 		if (variantsOverride == null && !export.attachments.isEmpty()) savedFields.addAttachmentRules(key, export);
 		if (variantsOverride == null && export.text != null) savedFields.addTextRule(key, export);
-		if (variantsOverride == null && export.pixels != null && export.pixelSurfaces.size() > 0) savedFields.addPixelsRule(key, export);
+		if (variantsOverride == null && export.pixels != null && !export.pixelSurfaces.isEmpty()) savedFields.addPixelsRule(key, export);
 		if (blockStateOverride != null) blockState = blockStateOverride;
 		files.put("assets/" + id.namespace() + "/blockstates/" + id.value() + ".json", GSON.toJson(blockState));
 		for (int i = 0; i < export.models.size(); i++) {
@@ -514,9 +514,9 @@ public final class PackExporter {
 		TextLooks.TextDeclaration text;
 		final Map<Integer, double[][]> textLines = new HashMap<>();
 		final String[] textColors = new String[16], glowColors = new String[16];
-		/** A pixel image drawn from saved data (flag pattern), and its surfaces by switch value ("1"/"0"). */
+		/** A pixel image drawn from saved data (flag pattern), and its surfaces by model index, then switch value. */
 		FlagLooks.PixelsDeclaration pixels;
-		final JsonObject pixelSurfaces = new JsonObject();
+		final Map<Integer, JsonObject> pixelSurfaces = new HashMap<>();
 		/** Queued saved-field recordings, one per export step. */
 		final Deque<Runnable> fieldWork = new ArrayDeque<>();
 		/** Field values ({@code property=value}) whose recording failed: left out, so the map shows the default. */
@@ -592,7 +592,7 @@ public final class PackExporter {
 		if (known != null) {
 			export.modelIndexByMeta[meta] = known;
 			export.yRotationByMeta[meta] = export.yRotationByRender.getOrDefault(renderKey, 0f);
-			export.tintByMeta[meta] = blockModels.recordedTint(block, meta, tints);
+			export.tintByMeta[meta] = blockModels.recordedTint(block, meta, blockModels.blockTints(faces, tints, export.blockColor));
 			return;
 		}
 
@@ -624,12 +624,15 @@ public final class PackExporter {
 		if (faces.isEmpty() && blockEntityQuads != null && !blockEntityQuads.isEmpty())
 			export.blockEntityLooks.add(Map.entry(blockEntityQuads, index));
 		if (export.text != null && blockEntityQuads != null && !export.textLines.containsKey(index)) savedFields.queueTextLines(export, block, meta, index);
-		if (export.pixels != null && blockEntityQuads != null && export.pixelSurfaces.size() == 0) {
+		// the pattern's surfaces for each look (a flag on a wall hangs differently from one on a pole)
+		if (export.pixels != null && blockEntityQuads != null && !export.pixelSurfaces.containsKey(index)) {
+			JsonObject surfaces = new JsonObject();
+			export.pixelSurfaces.put(index, surfaces);
 			for (boolean on : new boolean[] {true, false}) {
 				export.fieldWork.add(() -> {
 					com.mojang.nbt.tags.CompoundTag tag = new com.mojang.nbt.tags.CompoundTag();
 					tag.putBoolean(export.pixels.switchKey(), on);
-					export.pixelSurfaces.add(on ? "1" : "0", flagLooks.pixelSurfaces(block, meta, tag));
+					surfaces.add(on ? "1" : "0", flagLooks.pixelSurfaces(block, meta, tag));
 				});
 			}
 		}

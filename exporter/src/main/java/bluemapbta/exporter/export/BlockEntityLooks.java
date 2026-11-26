@@ -131,10 +131,12 @@ final class BlockEntityLooks {
 			GLRenderer.disableState(State.BLEND);
 			// renderers that turn blending on without choosing a mode get plain transparency, not whatever was set last
 			GLRenderer.setBlendFunc(net.minecraft.client.render.renderer.BlendFactor.SRC_ALPHA, net.minecraft.client.render.renderer.BlendFactor.ONE_MINUS_SRC_ALPHA);
+			BlockEntityRecorder.setRecorded(te, block, meta);
 			TileEntityRenderDispatcher.instance.renderTileEntity(GLRenderer.getTessellator(), te, 0, 0, 0, 0f);
 			return BlockEntityRecorder.stop();
 		} finally {
 			if (BlockEntityRecorder.isActive()) BlockEntityRecorder.stop();
+			BlockEntityRecorder.setRecorded(null, null, 0);
 			GLRenderer.getTessellator().drawing = false;
 			BlockEntityRecorder.restoreFrames(frames);
 			BlockEntityRecorder.restoreTessellatorOffset(offset);

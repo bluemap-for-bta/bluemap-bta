@@ -49,6 +49,32 @@ public final class BlockEntityRecorder {
 		return fallbackColors.apply(colorizer);
 	}
 
+	/** The tile entity being recorded and its block (see WorldMixin), or null. */
+	private static net.minecraft.core.block.entity.TileEntity recordedTile;
+	private static net.minecraft.core.block.Block<?> recordedBlock;
+	private static int recordedMeta;
+
+	public static void setRecorded(net.minecraft.core.block.entity.TileEntity tile, net.minecraft.core.block.Block<?> block, int meta) {
+		recordedTile = tile;
+		recordedBlock = block;
+		recordedMeta = meta;
+	}
+
+	/** The recorded block if {@code world} is the empty world the recording uses and {@code pos} is its position. */
+	public static net.minecraft.core.block.Block<?> recordedBlockAt(Object world, net.minecraft.core.world.pos.TilePosc pos) {
+		if (!active || recordedTile == null || world != net.minecraft.client.world.WorldEmpty.INSTANCE) return null;
+		var at = recordedTile.tilePos;
+		return pos.x() == at.x && pos.y() == at.y && pos.z() == at.z ? recordedBlock : null;
+	}
+
+	public static int recordedMeta() {
+		return recordedMeta;
+	}
+
+	public static net.minecraft.core.block.entity.TileEntity recordedTileEntity() {
+		return recordedTile;
+	}
+
 	public static boolean isActive() {
 		return active;
 	}

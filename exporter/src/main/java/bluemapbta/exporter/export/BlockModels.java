@@ -137,9 +137,15 @@ final class BlockModels {
 			}
 			JsonArray quads = new JsonArray();
 			boolean opaquePass = model.renderLayer() == 0;
-			for (int i = 0; i < faces.size(); i++) addQuads(quads, faces.get(i), tints[i] >= 0, light, opaquePass);
+			int[] blockTints = blockTints(faces, tints, blockColor);
+			for (int i = 0; i < faces.size(); i++) {
+				// a colour the model gives this face itself (vertex colour: redstone power, a mod's hand-made shading)
+				// is the face's own; the block's tint is for colours that come from the block colour (painted, biome)
+				int own = ownColor(faces.get(i), tints[i], blockColor);
+				addQuads(quads, faces.get(i), own < 0 && tints[i] >= 0, light, opaquePass, own);
+			}
 			if (extraQuads != null) quads.addAll(extraQuads);
-			if (recordTint) export.tintByMeta[meta] = recordedTint(block, meta, tints);
+			if (recordTint) export.tintByMeta[meta] = recordedTint(block, meta, blockTints);
 
 			JsonObject modelJson = new JsonObject();
 			JsonObject textures = new JsonObject();
@@ -509,16 +515,38 @@ final class BlockModels {
 		return r > 32 && g <= 4 && Math.abs(r - b) <= 4;
 	}
 
-	/** Adds the face as one quad, or as an untinted base plus a tinted overlay where the tint mask is partial. */
-	private void addQuads(JsonArray quads, Face face, boolean tinted, int light, boolean opaquePass) {
+	/**
+	 * The face's own colour (RGB), or -1: a tint that is the face's vertex colour, not the block colour's. Models give
+	 * faces a colour themselves (redstone dust's power, a mod's shading drawn as colour, e.g. Quite Better's pedestal
+	 * with two greys); per face, any number of them work.
+	 */
+	/** The faces' tints without their own colours (see {@link #ownColor}): what the block's tint is made from. */
+	int[] blockTints(List<Face> faces, int[] tints, BlockColor blockColor) {
+		int[] out = tints.clone();
+		for (int i = 0; i < out.length; i++) if (ownColor(faces.get(i), tints[i], blockColor) >= 0) out[i] = -1;
+		return out;
+	}
+
+	private int ownColor(Face face, int tint, BlockColor blockColor) {
+		if (tint < 0 || blockColor instanceof BlockColorCustom) return -1;
+		int vertex = face.vertexColor & WHITE;
+		return vertex != WHITE && vertex == tint ? vertex : -1;
+	}
+
+	/**
+	 * Adds the face as one quad, or as an uncoloured base plus a coloured overlay where the tint mask is partial (BTA
+	 * colours only the masked pixels). Coloured by the block's tint ({@code tinted}) or its own colour ({@code own}).
+	 */
+	private void addQuads(JsonArray quads, Face face, boolean tinted, int light, boolean opaquePass, int own) {
 		usedIcons.add(face.icon);
 		String texture = texturePath(face.icon, opaquePass);
-		if (tinted && mask(face.icon) == MaskCoverage.PARTIAL) {
-			quads.add(quad(face, texture, false, light));
+		boolean coloured = tinted || own >= 0;
+		if (coloured && mask(face.icon) == MaskCoverage.PARTIAL) {
+			quads.add(quad(face, texture, false, light, -1));
 			overlayIcons.add(face.icon);
-			quads.add(quad(face, overlayPath(face.icon), true, light));
+			quads.add(quad(face, overlayPath(face.icon), tinted, light, own));
 		} else {
-			quads.add(quad(face, texture, tinted, light));
+			quads.add(quad(face, texture, tinted, light, own));
 		}
 	}
 
@@ -547,7 +575,7 @@ final class BlockModels {
 		});
 	}
 
-	private JsonObject quad(Face face, String texture, boolean tinted, int light) {
+	private JsonObject quad(Face face, String texture, boolean tinted, int light, int own) {
 		JsonObject quad = new JsonObject();
 		JsonArray vertices = new JsonArray();
 		for (int j = 0; j < 4; j++) {
@@ -564,6 +592,7 @@ final class BlockModels {
 		String cullface = cullface(face);
 		if (cullface != null) quad.addProperty("cullface", cullface);
 		if (tinted) quad.addProperty("tintindex", 0);
+		if (own >= 0) quad.addProperty("color", hex(own));
 		if (light > 0) quad.addProperty("light", light);
 		return quad;
 	}

@@ -345,7 +345,17 @@ final class SavedFieldExport {
 		rule.addProperty("texture", WHITE_TEXTURE);
 		rule.addProperty("switchPath", pixels.switchKey());
 		rule.addProperty("switchDefault", "0"); // BTA reads a missing Flip as false
-		rule.add("surfaces", export.pixelSurfaces);
+		// surfaces by switch value for meta 0's look; "<meta>|<switch>" for meta values that look different
+		int base = export.modelIndexByMeta[0];
+		JsonObject surfaces = new JsonObject();
+		export.pixelSurfaces.getOrDefault(base, new JsonObject()).entrySet().forEach(e -> surfaces.add(e.getKey(), e.getValue()));
+		for (int meta = 1; meta < PackExporter.META_VALUES; meta++) {
+			int index = export.modelIndexByMeta[meta];
+			JsonObject own = export.pixelSurfaces.get(index);
+			if (index == base || own == null) continue;
+			for (var e : own.entrySet()) surfaces.add(meta + "|" + e.getKey(), e.getValue());
+		}
+		rule.add("surfaces", surfaces);
 		attachmentRules.computeIfAbsent(key, k -> new JsonArray()).add(rule);
 		addWhiteTexture();
 	}
