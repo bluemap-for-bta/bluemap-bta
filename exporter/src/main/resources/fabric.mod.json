@@ -4,6 +4,8 @@
 	"version": "${version}",
 	"name": "BlueMap for BTA: Exporter",
 	"description": "Exports BTA's block models and textures (mods included) as a resource pack for BlueMap for BTA: bluemap-bta/bluemap-bta-resources-<hash>.zip in the instance folder.",
+	"authors": ["BlueMap for BTA contributors"],
+	"icon": "assets/bluemap-bta-exporter/icon.png",
 	"license": "MIT",
 	"environment": "client",
 	"mixins": [

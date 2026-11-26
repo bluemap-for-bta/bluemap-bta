@@ -4,7 +4,8 @@
 	"version": "${version}",
 	"name": "BlueMap for BTA",
 	"description": "BlueMap for Better than Adventure: renders the server's worlds into a live 3D web map. Block models and textures come from a resource pack made with the BlueMap for BTA Exporter client mod.",
-	"authors": [],
+	"authors": ["BlueMap for BTA contributors"],
+	"icon": "assets/bluemap-bta/icon.png",
 	"license": "MIT",
 	"environment": "server",
 	"depends": {
