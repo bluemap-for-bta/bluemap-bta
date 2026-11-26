@@ -124,9 +124,9 @@ You need JDK 21 to run Gradle and JDK 17 for the build itself; Gradle downloads 
 builds the BlueMap fork from the folders next to it, so clone these side by side:
 
 ```sh
-git clone https://github.com/<owner>/bluemap-bta
-git clone -b bta --recurse-submodules https://github.com/<owner>/bluemap
-git clone -b bta https://github.com/<owner>/bluenbt
+git clone https://github.com/bluemap-for-bta/bluemap-bta
+git clone -b bta --recurse-submodules https://github.com/bluemap-for-bta/bluemap
+git clone -b bta https://github.com/bluemap-for-bta/bluenbt
 cd bluemap-bta
 ./gradlew build
 ```
