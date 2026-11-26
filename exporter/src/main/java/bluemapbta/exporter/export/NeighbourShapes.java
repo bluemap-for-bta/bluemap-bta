@@ -37,6 +37,8 @@ final class NeighbourShapes {
 	private record Candidate(Block<?> block, int meta) {}
 
 	private final PackExporter exporter;
+	/** Most neighbour combinations rendered for one block (redstone wire: about 1.7 million). */
+	static final long MAX_COMBINATIONS = 4_000_000;
 	/** Per block: model class (alone, by model index) per meta; null if BTA draws it elsewhere (fluids, tile entities). */
 	private final Map<Block<?>, int[]> metaClasses = new HashMap<>();
 	private final List<Dependent> dependents = new ArrayList<>();
@@ -165,7 +167,7 @@ final class NeighbourShapes {
 		List<Integer> kept;
 		int[] groupCounts;
 		int combination, rep, combinations;
-		final JsonObject variants = new JsonObject();
+		int[] modelTable; // model index per (rep, combination): rep * combinations + combination
 
 		Dependent(Block<?> block, BlockModel<?> model, PackExporter.BlockExport export, List<List<Integer>> positions, int[] reps) {
 			this.block = block;
@@ -194,6 +196,15 @@ final class NeighbourShapes {
 					return true;
 				}
 				if (model instanceof BlockModelGenericFenceThin<?> && finishThinFence()) return true;
+				if ((long) combinations * reps.length > MAX_COMBINATIONS) {
+					// each combination is rendered once: past the limit the export would take very long, so the block
+					// is drawn alone (without its neighbours' influence) on the map
+					String warning = block.namespaceId() + ": " + ((long) combinations * reps.length) + " neighbour combinations"
+							+ " (over " + MAX_COMBINATIONS + "); drawn without its connections";
+					if (!exporter.warnings.contains(warning)) exporter.warnings.add(warning);
+					exporter.finishBlock(block, export, null);
+					return true;
+				}
 			}
 			if (rep < reps.length) {
 				stepCombination();
@@ -262,11 +273,12 @@ final class NeighbourShapes {
 			kept = new ArrayList<>();
 			for (int i = 0; i < positions.size(); i++) if (groupReps.get(i).size() > 1) kept.add(i);
 			groupCounts = new int[kept.size()];
-			combinations = 1;
+			long product = 1;
 			for (int k = 0; k < kept.size(); k++) {
 				groupCounts[k] = groupReps.get(kept.get(k)).size();
-				combinations *= groupCounts[k];
+				product = Math.min(product * groupCounts[k], Integer.MAX_VALUE); // no overflow; the limit check catches it
 			}
+			combinations = (int) product;
 		}
 
 		private void stepCombination() {
@@ -274,12 +286,11 @@ final class NeighbourShapes {
 			FakeWorld world = exporter.blockModels.world;
 			world.clear();
 			world.set(AT[0], AT[1], AT[2], block, meta);
-			StringBuilder code = new StringBuilder().append(export.modelIndexByMeta[meta]);
+			if (modelTable == null) modelTable = new int[reps.length * combinations];
 			int rest = combination;
 			for (int k = 0; k < kept.size(); k++) {
 				int group = rest % groupCounts[k];
 				rest /= groupCounts[k];
-				code.append('.').append(group);
 				if (group == 0) continue;
 				List<Integer> p = positions.get(kept.get(k));
 				Candidate c = groupReps.get(kept.get(k)).get(group);
@@ -297,10 +308,7 @@ final class NeighbourShapes {
 			} else {
 				index = exporter.blockModels.modelIndex(export, block, model, meta, faces, false);
 			}
-			JsonObject variant = new JsonObject();
-			variant.addProperty("model", PackExporter.modelBase(block) + "/" + index);
-			variants.add("n=" + code, variant);
-			variantCount++;
+			modelTable[rep * combinations + combination] = index;
 
 			if (++combination >= combinations) {
 				combination = 0;
@@ -406,6 +414,18 @@ final class NeighbourShapes {
 		}
 
 		private void finish() {
+			// one variant per model the combinations use (m=<model index>); the rule in btaNeighbours.json maps each
+			// combination to its model through a table, so the blockstate stays small however many combinations
+			// there are (redstone wire: over a million)
+			JsonObject variants = new JsonObject();
+			int maxIndex = 0;
+			for (int index : new TreeSet<>(Arrays.stream(modelTable).boxed().toList())) {
+				JsonObject variant = new JsonObject();
+				variant.addProperty("model", PackExporter.modelBase(block) + "/" + index);
+				variants.add("m=" + index, variant);
+				variantCount++;
+				maxIndex = Math.max(maxIndex, index);
+			}
 			// fallback for states the table can't resolve: the block alone
 			JsonObject fallback = new JsonObject();
 			fallback.addProperty("model", PackExporter.modelBase(block) + "/" + export.modelIndexByMeta[0]);
@@ -429,7 +449,28 @@ final class NeighbourShapes {
 				entry.add("metaClasses", classes);
 			}
 			entry.add("groups", groups);
+			JsonArray tableClasses = new JsonArray();
+			for (int r : reps) tableClasses.add(export.modelIndexByMeta[r]);
+			entry.add("tableClasses", tableClasses);
+			JsonArray counts = new JsonArray();
+			for (int c : groupCounts) counts.add(c);
+			entry.add("groupCounts", counts);
+			entry.add("table", encodeTable(modelTable, maxIndex));
 			table.add(block.namespaceId().toString(), entry);
+		}
+
+		/** The table as base64: unsigned 16-bit little-endian values, or 32-bit ({@code "bits": 32}) for larger indices. */
+		private static JsonObject encodeTable(int[] values, int max) {
+			int bytes = max <= 0xFFFF ? 2 : 4;
+			java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(values.length * bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+			for (int v : values) {
+				if (bytes == 2) buffer.putShort((short) v);
+				else buffer.putInt(v);
+			}
+			JsonObject out = new JsonObject();
+			out.addProperty("bits", bytes * 8);
+			out.addProperty("data", Base64.getEncoder().encodeToString(buffer.array()));
+			return out;
 		}
 
 		/** {block: group} if all its meta values are in one group, {block: [group per meta]} otherwise; group 0 omitted. */

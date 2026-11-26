@@ -20,6 +20,8 @@ import java.util.*;
 final class SavedFieldExport {
 
 	private final PackExporter exporter;
+	/** Most whole-model combinations of a block's non-additive saved fields. */
+	static final int MAX_COMBINATIONS = 2048;
 	private final BlockEntityLooks blockEntityLooks;
 	private final TextLooks textLooks;
 	private final FlagLooks flagLooks;
@@ -94,6 +96,14 @@ final class SavedFieldExport {
 			combinations.add(new SavedFields.Value[fields.size()]);
 			for (int f = 0; f < fields.size(); f++) {
 				if (export.additive[f]) continue;
+				// each combination is a whole model: past the limit, further fields stay at their default on the map
+				// (a mod with many values per field could otherwise produce millions of models)
+				if ((long) combinations.size() * fields.get(f).values().size() > MAX_COMBINATIONS) {
+					String warning = block.namespaceId() + ": saved field " + fields.get(f).property() + " left out (over "
+							+ MAX_COMBINATIONS + " combinations with the others); the map shows its default";
+					if (!exporter.warnings.contains(warning)) exporter.warnings.add(warning);
+					continue;
+				}
 				List<SavedFields.Value[]> next = new ArrayList<>();
 				for (SavedFields.Value[] c : combinations) {
 					for (SavedFields.Value v : fields.get(f).values()) {
