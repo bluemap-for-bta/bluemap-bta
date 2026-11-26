@@ -28,6 +28,8 @@ server console show the steps below.
 
 - Better than Adventure! **8.0.1**. Each release of this mod is built for one BTA version (e.g. `1.0.0+8.0.1`).
 - Fabric Loader for BTA (Babric) 0.18.4-bta.11 or newer, Halplibe 6.2.0, Java 17 or newer.
+- Memory: BlueMap for BTA needs about 0.5 GB on top of what the server already uses (measured with six content
+  mods and five maps). Give the server at least 1 GB more than before, e.g. `-Xmx3G` instead of `-Xmx2G`.
 - For the one-time export: a BTA client (Babric) you can install mods into.
 
 ## Setting up
@@ -53,8 +55,9 @@ pack and the server.
 
 The pack shows the blocks the way that client draws them, so these client choices are part of it: Connected Glass,
 Biome Water, Tree Shadows, Text Outline Quality, 3D items, the font, texture packs and installed mods. Change any of
-them and the next start exports a new pack with a new name. Older packs are kept, and the log says which ones can be
-deleted. With several packs in its folder, the server picks the one that fits its worlds best.
+them and the next start exports again; if the blocks come out different, that's a new pack with a new name (the
+server redraws its maps once you copy it over), otherwise the pack keeps its name. Older packs are kept, and the log
+says which ones can be deleted. With several packs in its folder, the server picks the one that fits its worlds best.
 
 The pack contains textures from BTA and your content mods. Use it for your own server and don't share it publicly;
 anyone who needs one can make it from their own game.

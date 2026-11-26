@@ -39,8 +39,11 @@ import java.util.zip.ZipOutputStream;
  * models of the BlueMap for BTA fork (see the fork's {@code docs/bta-resource-pack.md}).
  * <p>
  * The pack is written to {@code <instance>/bluemap-bta/bluemap-bta-resources-<hash>.zip}, the hash identifying the
- * exporter version, mods, block textures and settings, and only built when there is no pack for them yet. Older
- * packs are kept (switching back reuses one) and pointed out to the player, who may delete them.
+ * pack's content (every file but the info file): the server re-renders its maps when the pack's name changes, so
+ * an export that comes out the same (e.g. after adding a client-only mod) keeps the name and causes no re-render.
+ * A pack is only built when no pack in the folder was made for this client's fingerprint (exporter version, mods,
+ * block textures and settings, see {@link ExportFingerprint}) yet. Older packs are kept (switching back reuses one)
+ * and pointed out to the player, who may delete them.
  * <p>
  * This class runs the export (per block and meta value, then the queued work) and writes the pack; the parts are in
  * {@link BlockModels} (models, tints, ambient occlusion, textures), {@link SavedFieldExport} (saved tile entity data,
@@ -49,8 +52,8 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	static final int FORMAT = 42;
-	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the fingerprint>.zip}. */
+	static final int FORMAT = 43;
+	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the content hash>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
 	static final String INFO_FILE = "bluemap-bta-extract.json";
@@ -67,7 +70,8 @@ public final class PackExporter {
 	final List<String> warnings = new ArrayList<>();
 
 	// Incremental export state (main thread only; see step)
-	private final Path zip;
+	private final Path dataFolder;
+	private volatile Path zip; // set once written
 	private final String fingerprint;
 	private final int generation = TextureRegistry.reloadGeneration;
 	private final long startTime = System.currentTimeMillis();
@@ -96,8 +100,16 @@ public final class PackExporter {
 	private final SavedFieldExport savedFields = new SavedFieldExport(this, blockEntityLooks, textLooks, flagLooks, heldItems);
 	private final ItemLookExport itemLooks = new ItemLookExport(heldItems, savedFields);
 
-	private PackExporter(Path zip, String fingerprint) {
-		this.zip = zip;
+	private static volatile boolean running;
+
+	/** True from the start of an export until its pack is written (or failed). */
+	public static boolean isRunning() {
+		return running;
+	}
+
+	private PackExporter(Path dataFolder, String fingerprint) {
+		running = true;
+		this.dataFolder = dataFolder;
 		this.fingerprint = fingerprint;
 		this.blocks = new ArrayList<>(Blocks.blockMap.values());
 		this.blocks.sort(Comparator.comparingInt(Block::id));
@@ -107,17 +119,32 @@ public final class PackExporter {
 	/** Starts an export unless the existing pack is up to date; returns the running export, or null. */
 	public static PackExporter start(Path dataFolder) {
 		String fingerprint = ExportFingerprint.compute();
-		Path zip = dataFolder.resolve(PACK_PREFIX + fingerprint.substring(0, HASH_LENGTH) + PACK_SUFFIX);
-		if (fingerprint.equals(ExportFingerprint.read(zip))) {
-			BlueMapClient.LOGGER.info("BlueMap for BTA: {} is up to date", zip);
-			logOlderPacks(zip);
+		Path existing = packFor(dataFolder, fingerprint);
+		if (existing != null) {
+			BlueMapClient.LOGGER.info("BlueMap for BTA: {} is up to date", existing);
+			logOlderPacks(existing);
 			return null;
 		}
 		BlueMapClient.LOGGER.info("BlueMap for BTA: exporting the resource pack in the background ...");
 		// BTA's fire model initialises this on first use, which takes most of a second: do it now, while the game
 		// is still starting, not in the middle of the export
 		Objects.requireNonNull(WorldEmpty.INSTANCE);
-		return new PackExporter(zip, fingerprint);
+		return new PackExporter(dataFolder, fingerprint);
+	}
+
+	/** The pack in the folder made for this fingerprint, or null. */
+	private static Path packFor(Path dataFolder, String fingerprint) {
+		if (!Files.isDirectory(dataFolder)) return null;
+		try (var files = Files.list(dataFolder)) {
+			return files.filter(f -> {
+						String n = f.getFileName().toString();
+						return n.startsWith(PACK_PREFIX) && n.endsWith(PACK_SUFFIX);
+					})
+					.filter(f -> fingerprint.equals(ExportFingerprint.read(f)))
+					.findFirst().orElse(null);
+		} catch (IOException e) {
+			return null;
+		}
 	}
 
 	/** True if the game reloaded its textures or models since this export started; it must start over. */
@@ -451,13 +478,29 @@ public final class PackExporter {
 
 		Thread writer = new Thread(() -> {
 			try {
-				Files.createDirectories(zip.toAbsolutePath().getParent());
-				Path tmp = zip.resolveSibling(zip.getFileName() + ".tmp");
+				Files.createDirectories(dataFolder);
+				Path tmp = dataFolder.resolve(PACK_PREFIX + "writing" + PACK_SUFFIX + ".tmp");
+				Map<String, byte[]> digests = new TreeMap<>(); // entry name -> SHA-256 of its bytes (not the info file)
 				try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(tmp))) {
-					for (Map.Entry<String, String> file : texts.entrySet()) putText(out, file.getKey(), file.getValue());
-					for (Map.Entry<String, BufferedImage> image : images.entrySet()) putImage(out, image.getKey(), image.getValue());
+					for (Map.Entry<String, String> file : texts.entrySet()) {
+						byte[] bytes = file.getValue().getBytes(StandardCharsets.UTF_8);
+						putBytes(out, file.getKey(), bytes);
+						if (!file.getKey().equals(INFO_FILE)) digests.put(file.getKey(), sha256(canonical(file.getKey(), bytes)));
+					}
+					for (Map.Entry<String, BufferedImage> image : images.entrySet()) {
+						byte[] bytes = png(image.getValue());
+						putBytes(out, image.getKey(), bytes);
+						digests.put(image.getKey(), sha256(bytes));
+					}
 				}
+				Path zip = dataFolder.resolve(PACK_PREFIX + contentHash(digests).substring(0, HASH_LENGTH) + PACK_SUFFIX);
+				boolean same = Files.exists(zip);
+				// an identical pack is replaced too: its info file then names this client's fingerprint, so the next
+				// start finds it up to date
 				Files.move(tmp, zip, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+				this.zip = zip;
+				if (same) BlueMapClient.LOGGER.info("BlueMap for BTA: the export came out the same as {}: the server " +
+						"keeps using it without redrawing", zip.getFileName());
 				BlueMapClient.LOGGER.info("BlueMap for BTA: exported {} blocks ({} models, {} textures, {} skipped, {} warnings) to {} ({} ms rendering, {} ms total)",
 						exported, modelCount, blockModels.usedIcons.size(), skipped.size(), warnings.size(), zip,
 						renderMillis, System.currentTimeMillis() - startTime);
@@ -469,6 +512,7 @@ public final class PackExporter {
 				BlueMapClient.LOGGER.error("BlueMap for BTA: writing the resource pack failed", t);
 			} finally {
 				written = true;
+				running = false;
 			}
 		}, "BlueMap-BTA-PackWriter");
 		writer.setDaemon(false);
@@ -718,18 +762,73 @@ public final class PackExporter {
 	// ---------------------------------------------------------------------------------------------------------------
 	// Cache and output
 
-	private static void putText(ZipOutputStream out, String name, String text) throws IOException {
+	private static void putBytes(ZipOutputStream out, String name, byte[] bytes) throws IOException {
 		out.putNextEntry(new ZipEntry(name));
-		out.write(text.getBytes(StandardCharsets.UTF_8));
+		out.write(bytes);
 		out.closeEntry();
 	}
 
-	private static void putImage(ZipOutputStream out, String name, BufferedImage image) throws IOException {
-		out.putNextEntry(new ZipEntry(name));
+	private static byte[] png(BufferedImage image) throws IOException {
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		ImageIO.write(image, "png", bytes);
-		bytes.writeTo(out);
-		out.closeEntry();
+		return bytes.toByteArray();
+	}
+
+	private static byte[] sha256(byte[] bytes) {
+		try {
+			return java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+		} catch (java.security.NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/**
+	 * A model's bytes for the content hash with its faces in a fixed order and each face starting at its smallest
+	 * vertex: BTA's renderers emit the same faces in varying order and starting corner from one run to the next,
+	 * which doesn't change what the map shows. Other files are hashed as they are.
+	 */
+	static byte[] canonical(String name, byte[] bytes) {
+		if (!name.contains("/models/") || !name.endsWith(".json")) return bytes;
+		try {
+			JsonObject model = GSON.fromJson(new String(bytes, StandardCharsets.UTF_8), JsonObject.class);
+			if (model == null || !model.has("quads") || !model.get("quads").isJsonArray()) return bytes;
+			List<String> quads = new ArrayList<>();
+			for (com.google.gson.JsonElement element : model.getAsJsonArray("quads")) {
+				if (element.isJsonObject() && element.getAsJsonObject().has("vertices")) {
+					JsonObject quad = element.getAsJsonObject().deepCopy();
+					JsonArray vertices = quad.getAsJsonArray("vertices");
+					List<String> corners = new ArrayList<>();
+					for (com.google.gson.JsonElement v : vertices) corners.add(v.toString());
+					int first = corners.indexOf(Collections.min(corners));
+					JsonArray rotated = new JsonArray();
+					for (int i = 0; i < corners.size(); i++) rotated.add(vertices.get((first + i) % corners.size()));
+					quad.add("vertices", rotated);
+					quads.add(quad.toString());
+				} else {
+					quads.add(element.toString());
+				}
+			}
+			Collections.sort(quads);
+			model.remove("quads");
+			return (model + "\n" + String.join("\n", quads)).getBytes(StandardCharsets.UTF_8);
+		} catch (RuntimeException e) {
+			return bytes;
+		}
+	}
+
+	/** One hash over the entries' names and hashes, in name order. */
+	static String contentHash(Map<String, byte[]> digests) {
+		try {
+			java.security.MessageDigest all = java.security.MessageDigest.getInstance("SHA-256");
+			for (Map.Entry<String, byte[]> e : new TreeMap<>(digests).entrySet()) {
+				all.update(e.getKey().getBytes(StandardCharsets.UTF_8));
+				all.update((byte) 0);
+				all.update(e.getValue());
+			}
+			return java.util.HexFormat.of().formatHex(all.digest());
+		} catch (java.security.NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 

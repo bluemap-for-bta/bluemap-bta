@@ -17,6 +17,7 @@
 		"TileEntityRendererFlagMixin",
 		"BlockColorCustomMixin",
 		"TileEntityRendererMobSpawnerMixin",
-		"WorldMixin"
+		"WorldMixin",
+		"EntityMixin"
 	]
 }

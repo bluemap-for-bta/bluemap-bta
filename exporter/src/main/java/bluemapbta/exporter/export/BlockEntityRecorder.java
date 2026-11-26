@@ -81,6 +81,8 @@ public final class BlockEntityRecorder {
 
 	public static void start() {
 		active = true;
+		// renderers that roll dice with the world's random get the same rolls in every export (see EntityMixin)
+		net.minecraft.client.world.WorldEmpty.INSTANCE.rand.setSeed(0x5EED);
 		boundId = -1;
 		boundName = "none";
 		quads.clear();
@@ -168,7 +170,17 @@ public final class BlockEntityRecorder {
 	/** Font glyphs recorded into GPU buffers, by buffer: BTA caches sign text meshes, so they're kept from creation. */
 	private static final Map<Object, byte[]> glyphData = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
+	/** Font buffers are only copied until the export is done (or found up to date); after that, nothing is kept. */
+	private static volatile boolean keepFontBuffers = true;
+
+	public static void stopKeepingFontBuffers() {
+		if (!keepFontBuffers) return;
+		keepFontBuffers = false;
+		glyphData.clear();
+	}
+
 	public static void fontBufferCreated(Object buffer, java.nio.ByteBuffer data) {
+		if (!keepFontBuffers) return;
 		byte[] bytes = new byte[data.limit()];
 		data.get(0, bytes);
 		glyphData.put(buffer, bytes);

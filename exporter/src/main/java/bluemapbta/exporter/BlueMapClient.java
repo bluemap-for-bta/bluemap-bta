@@ -1,5 +1,6 @@
 package bluemapbta.exporter;
 
+import bluemapbta.exporter.export.BlockEntityRecorder;
 import bluemapbta.exporter.export.PackExporter;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
@@ -81,6 +82,7 @@ public final class BlueMapClient implements ClientModInitializer {
 	/** Called on the main thread at the end of every frame: works on the export and shows its progress. */
 	public static void onFrame(Minecraft mc) {
 		if (!started) return;
+		if (export == null) BlockEntityRecorder.stopKeepingFontBuffers();
 		if (export != null) {
 			try {
 				if (export.isOutdated()) {
