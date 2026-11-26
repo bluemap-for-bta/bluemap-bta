@@ -1,5 +1,7 @@
 # BlueMap for BTA
 
+![BlueMap for BTA](docs/banner.png)
+
 A live 3D web map for [Better than Adventure!](https://www.betterthanadventure.net/) servers, built on
 [BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) 5.29. The server renders its worlds and serves the map in a
 browser; players with an unmodded client can join as usual.
@@ -45,6 +47,9 @@ deletable). The server picks the pack that fits its worlds best, and logs which 
 doesn't cover, and mods whose versions differ between the pack and the server.
 
 The exporter can be removed once you have the pack. Make a new one after adding or updating content mods.
+
+The pack contains textures from BTA and your content mods. Use it for your own server and don't share it publicly;
+anyone who needs one can make it from their own game.
 
 ## Files on the server
 
@@ -97,6 +102,25 @@ wires between connectors, machines' active look), and singleplayer worlds.
 
 ## More
 
-- Changes to BlueMap's behaviour, and what this project adds to BlueMap's resource pack format, are documented in the
-  BlueMap fork: `docs/bta-behaviour-changes.md`, `docs/bta-resource-pack.md`, `docs/removed-features.md`.
-- Licence: MIT (`LICENSE`). Includes BlueMap (MIT) and its libraries.
+- General BlueMap usage (settings, web app, markers, reverse proxies) is on [BlueMap's wiki](https://bluemap.bluecolored.de/wiki/).
+  Where BlueMap for BTA differs, see [docs/differences-from-bluemap.md](docs/differences-from-bluemap.md).
+- For developers: changes to BlueMap's code, removed features and the exported pack's format are documented in the
+  BlueMap fork's `docs/` folder.
+- Licence: MIT (`LICENSE`). Includes BlueMap (MIT, Copyright (c) Blue and contributors) and third-party
+  libraries; their notices are in the jar (`LICENSE_BlueMap`, `THIRD_PARTY_NOTICES`, `licenses/`) and in this repository
+  (`THIRD_PARTY_NOTICES`, `licenses/`).
+
+## Building from source
+
+You need JDK 21 to run Gradle and JDK 17 for the build itself; Gradle downloads Node.js for the web app. The mod
+builds the BlueMap fork from the folders next to it, so clone these side by side:
+
+```sh
+git clone https://github.com/<owner>/bluemap-bta
+git clone -b bta --recurse-submodules https://github.com/<owner>/bluemap
+git clone -b bta https://github.com/<owner>/bluenbt
+cd bluemap-bta
+./gradlew build
+```
+
+Both jars are in `build/libs/`. (`bluemap` includes the BlueMapAPI fork, `bluemap-api`, as a submodule.)
