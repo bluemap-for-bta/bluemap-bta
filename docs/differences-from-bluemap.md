@@ -10,7 +10,10 @@ and this page disagree, this page is right for BlueMap for BTA.
   server mod for BTA's Babric loader; no Bukkit, Paper, Spigot, Sponge, Forge, NeoForge or modern Fabric version.
 - BlueMap doesn't download Minecraft's client jar, so there's no `accept-download` setting and no EULA prompt.
   Blocks come from the resource pack the exporter client mod makes; the wiki's advice on Minecraft resource packs
-  doesn't apply. Without a pack, blocks are drawn as flat colours.
+  doesn't apply. Without a pack, blocks are drawn as flat colours, and the map page, the console and `/bluemap`
+  show the setup steps.
+- When the pack changes (added, replaced or removed), each map redraws itself after `/bluemap reload` or a
+  restart; no `force-update` needed.
 - `scan-for-mod-resources` (`core.conf`) is off by default. The exported pack already holds every installed mod's
   blocks the way BTA draws them, and BTA mods' own model files aren't in a format BlueMap reads.
 

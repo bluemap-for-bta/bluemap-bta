@@ -11,42 +11,50 @@ issues with this mod to them.
 
 **AI disclosure:** this mod and its BlueMap fork are developed with assistance from Claude, an AI model by Anthropic.
 
+## How it works
+
+BlueMap for BTA draws every block exactly the way your game does: BTA's own models, textures, connections and colours,
+and those of **every content mod on your server**. Nobody has to write map support for a mod. To make that possible,
+the blocks are exported once from a real BTA client that has the server's mods installed. So there are two jars:
+
+- `bluemap-bta-<version>.jar`: the **server mod**. Renders the map and runs the web server.
+- `bluemap-bta-exporter-<version>.jar`: a small **client mod** for whoever sets up the map. Started once, it saves the
+  blocks as a resource pack for the server. Players don't need it.
+
+Until the server has that pack, the map works but shows blocks as flat placeholder colours, and the map page and the
+server console show the steps below.
+
 ## What you need
 
-- Better than Adventure! **8.0.1** (each release of this mod is built for one BTA version, e.g. `0.1.0+8.0.1`).
+- Better than Adventure! **8.0.1**. Each release of this mod is built for one BTA version (e.g. `1.0.0+8.0.1`).
 - Fabric Loader for BTA (Babric) 0.18.4-bta.11 or newer, Halplibe 6.2.0, Java 17 or newer.
-- Two jars from this project:
-  - `bluemap-bta-<version>.jar`: the **server mod**. Renders the map and runs the web server.
-  - `bluemap-bta-exporter-<version>.jar`: a small **client mod** that exports the block models and textures the
-    map needs as a resource pack. Only the person setting up the map needs it; players don't.
+- For the one-time export: a BTA client (Babric) you can install mods into.
 
-## Setting up a server
+## Setting up
 
-1. Put `bluemap-bta-<version>.jar` and Halplibe into the server's `mods/` folder and start the server.
-   It writes its settings to `config/bluemap-bta/` and starts rendering right away. The map is at
-   `http://<server>:8100`.
-2. Make the resource pack (below) and copy it into the server's `bluemap-bta/` folder.
-3. Restart the server (or run `/bluemap reload`), then `/bluemap force-update` to redraw what was rendered before the
-   pack was there.
+1. **Server:** put `bluemap-bta-<version>.jar` and Halplibe into the server's `mods/` folder and start the server.
+   The map is at `http://<server>:8100` and fills in with placeholder colours while it renders.
+2. **Client:** put `bluemap-bta-exporter-<version>.jar` and Halplibe into a BTA client's `mods/` folder, together
+   with the **same content mods the server runs**, in the same versions.
+3. **Export:** start that client and wait on the title screen. A status line shows the progress; it takes about a
+   minute, a few minutes with large content mods. The pack is saved in the game folder as
+   `bluemap-bta/bluemap-bta-resources-<hash>.zip`.
+4. **Copy** that zip into the server's `bluemap-bta/` folder (next to `mods/`, created in step 1).
+5. Run **`/bluemap reload`** on the server (or restart it). The map redraws itself with the real blocks, areas near
+   players first.
 
-Without a resource pack, blocks are drawn as flat colours.
+That's it. The exporter can stay installed or be removed; it only exports again when something in the client changed.
 
-### Making the resource pack
+### Keeping the pack up to date
 
-1. In a BTA client with Babric, put `bluemap-bta-exporter-<version>.jar` and Halplibe into `mods/`, together with the
-   **same content mods the server runs** (same versions).
-2. Start the game and stay on the title screen. A status line shows the export's progress; it takes about a minute,
-   a few minutes with large content mods. The log names the blocks that took longest.
-   The pack is written to `bluemap-bta/bluemap-bta-resources-<hash>.zip` in the game folder.
-3. Copy that zip into the server's `bluemap-bta/` folder.
+Make a new pack (steps 2 to 5) after adding or updating content mods on the server. The server logs the pack it
+uses, any server blocks the pack doesn't cover (those stay placeholders), and mods whose versions differ between the
+pack and the server.
 
-The pack shows the blocks the way this client draws them. These settings and choices are part of it: Connected
-Glass, Biome Water, Tree Shadows, Text Outline Quality, 3D items, the font, texture packs, and installed mods. When any
-of them changes, the next start exports a new pack with a new hash (older packs are kept and named in the log as
-deletable). The server picks the pack that fits its worlds best, and logs which one, any server blocks the pack
-doesn't cover, and mods whose versions differ between the pack and the server.
-
-The exporter can be removed once you have the pack. Make a new one after adding or updating content mods.
+The pack shows the blocks the way that client draws them, so these client choices are part of it: Connected Glass,
+Biome Water, Tree Shadows, Text Outline Quality, 3D items, the font, texture packs and installed mods. Change any of
+them and the next start exports a new pack with a new name. Older packs are kept, and the log says which ones can be
+deleted. With several packs in its folder, the server picks the one that fits its worlds best.
 
 The pack contains textures from BTA and your content mods. Use it for your own server and don't share it publicly;
 anyone who needs one can make it from their own game.
