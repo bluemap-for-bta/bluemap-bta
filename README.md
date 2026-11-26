@@ -33,7 +33,8 @@ Without a resource pack, blocks are drawn as flat colours.
 
 1. In a BTA client with Babric, put `bluemap-bta-exporter-<version>.jar` and Halplibe into `mods/`, together with the
    **same content mods the server runs** (same versions).
-2. Start the game and stay on the title screen. A status line shows the export's progress; it takes about a minute.
+2. Start the game and stay on the title screen. A status line shows the export's progress; it takes about a minute,
+   a few minutes with large content mods. The log names the blocks that took longest.
    The pack is written to `bluemap-bta/bluemap-bta-resources-<hash>.zip` in the game folder.
 3. Copy that zip into the server's `bluemap-bta/` folder.
 
@@ -86,8 +87,13 @@ and corner shading; signs with their text and pictures, flags, statues with pose
 lanterns, spawners with their mob, gold meshes with their item. Players appear live with their nickname colour and
 skin. Map changes show up a few seconds after the server saves them.
 
+Content mods' blocks are drawn the way the game draws them, including their tile entities' looks and multiblock
+previews (only where the structure's blocks are still missing). Tested with Signal Industries, Potato Logistics and
+Quite Better than Adventure.
+
 Not shown (yet): moving things (flag wind, spawner mob spin, item bobbing), entities, smooth lighting at night, tinted
-glass darkening what's behind it, block entities that mods draw with their own code, and singleplayer worlds.
+glass darkening what's behind it, what mods' tile entities hold in their saved data (tank levels, items on display,
+wires between connectors, machines' active look), and singleplayer worlds.
 
 ## More
 
