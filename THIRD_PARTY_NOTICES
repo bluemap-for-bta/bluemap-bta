@@ -1,0 +1,75 @@
+BlueMap for BTA - third-party notices
+=====================================
+
+BlueMap for BTA is an unofficial port of BlueMap to Better than Adventure. It is licensed
+under the MIT License (see LICENSE_bluemap-bta). The files we added to the BlueMap fork
+and the mod code are Copyright (c) 2026 BlueMap for BTA contributors.
+
+The server jar bundles the following components. Their licence texts are in the licenses/
+directory (in the repository, and inside the jar: bluemap-bta jar and the nested engine jar).
+Libraries are relocated into bluemapbta.shadow.* unless noted; relocation does not change
+their licences.
+
+1. BlueMap and the libraries by the same author (MIT)
+-----------------------------------------------------
+Licence text: LICENSE_BlueMap
+Copyright (c) Blue <https://www.bluecolored.de>
+Copyright (c) contributors
+
+ - BlueMap 5.29 (core, common, webapp, resource extensions), modified by BlueMap for BTA
+   https://github.com/BlueMap-Minecraft/BlueMap
+ - BlueMapAPI 2.8.2 (not relocated), modified   https://github.com/BlueMap-Minecraft/BlueMapAPI
+ - BlueNBT 3.5.1, modified                      https://github.com/BlueMap-Minecraft/BlueNBT
+ - BlueCommands (core, brigadier bridge) 1.3.4   https://github.com/TBlueF/BlueCommands
+   (bundled unmodified; the bridge's references to Brigadier classes are renamed to BTA's names)
+
+2. Libraries under the Apache License 2.0
+-----------------------------------------
+Licence text: licenses/Apache-2.0.txt
+Only aircompressor ships a notice file in the version we bundle (notice.md, Snappy attributions and
+BSD 3-Clause text): licenses/NOTICE-aircompressor.txt. The others ship none.
+
+ - Caffeine 3.3.0, Copyright 2014 Ben Manes                 https://github.com/ben-manes/caffeine
+ - aircompressor 2.0.3, Apache-2.0 (no copyright line upstream; code derived from Snappy:
+     Copyright 2011 Dain Sundstrom, Copyright 2011 Google Inc., see notice file)  https://github.com/airlift/aircompressor
+ - lz4-java 1.10.1 (yawkat fork), Copyright 2020 Adrien Grand and the
+     lz4-java contributors  https://github.com/yawkat/lz4-java
+     The jar also contains native libraries (liblz4-java.so/.dylib) built from the LZ4 C library,
+     which is under the BSD 2-Clause licence (Copyright (c) 2011-2020, Yann Collet): licenses/BSD-2-Clause-LZ4.txt
+ - Configurate core, hocon and gson 4.2.0, Copyright (C) zml and Configurate contributors
+     https://github.com/SpongePowered/Configurate
+     configurate-hocon contains a fork of Typesafe Config (Apache-2.0, Copyright (C) 2011-2012 Typesafe Inc.,
+     https://github.com/lightbend/config)
+ - GeantyRef 1.3.16 (fork of GenTyRef; upstream carries no copyright line, only the Apache-2.0 licence)
+     https://github.com/leangen/geantyref
+ - Error Prone Annotations 2.50.0, Copyright 2015 The Error Prone Authors  https://github.com/google/error-prone
+
+3. Libraries under the MIT License
+----------------------------------
+Licence text: licenses/MIT-Kyori.txt
+ - Adventure API and Key 4.26.1, Copyright (c) 2017-2025 KyoriPowered   https://github.com/PaperMC/adventure
+ - Examination API and String 1.3.0, Copyright (c) 2018-2019 KyoriPowered   https://github.com/KyoriPowered/examination
+ - Option 1.1.0, Copyright (c) 2023 KyoriPowered                   https://github.com/KyoriPowered/option
+
+Licence text: licenses/MIT-flow-math.txt
+ - Flow Math 1.0.3, Copyright (c) 2013 Flow Powered <https://flowpowered.com/> (nested as its own jar, not relocated)
+   https://github.com/SpongePowered/math (formerly flow/math)
+
+4. Web app (served to browsers; bundled in webapp.zip inside the engine jar)
+----------------------------------------------------------------------------
+Versions as built from common/webapp/package-lock.json of the fork.
+ - three.js 0.186.1, MIT, Copyright (c) 2010-2026 three.js authors   licenses/webapp/MIT-three.js.txt
+ - Vue 3.5.43 (@vue/reactivity, runtime-core, runtime-dom, shared), MIT, Copyright (c) 2018-present Yuxi (Evan) You
+     licenses/webapp/MIT-vue.txt
+ - vue-i18n 9.14.5 (@intlify/core-base, message-compiler, shared), MIT, Copyright (c) 2020 kazuya kawaguchi
+     licenses/webapp/MIT-vue-i18n.txt
+ - Hammer.js 2.0.8, MIT, Copyright (C) 2011-2014 Jorik Tangelder (Eight Media)  licenses/webapp/MIT-hammerjs.txt
+ - hocon-parser 1.0.1, MIT (package.json says ISC, its LICENSE.md is the MIT text), Copyright (c) 2017 Maor
+     licenses/webapp/MIT-hocon-parser.txt
+ - Quicksand font, SIL Open Font License 1.1, Copyright 2011 The Quicksand Project Authors
+     (https://github.com/andrew-paglinawan/QuicksandFamily)   licenses/OFL-1.1-Quicksand.txt
+
+5. Not bundled
+--------------
+Gson (BTA's own copy is used), Brigadier (BTA's own copy), the Fabric loader and Mixin (provided
+by the game) are not part of our jars.

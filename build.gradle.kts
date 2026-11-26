@@ -101,6 +101,19 @@ allprojects {
 		from(rootProject.file("LICENSE")) { rename { "LICENSE_bluemap-bta" } }
 	}
 
+	// Licence notices for what the shipped jars bundle: MIT text of BlueMap, THIRD_PARTY_NOTICES and the licence texts of
+	// the bundled libraries. Shipped in the root jar and in the engine jar (the one that holds BlueMap and its libraries).
+	if (path == ":" || path == ":engine") {
+		tasks.named<Jar>("jar") {
+			from(rootProject.file("licenses/LICENSE_BlueMap"))
+			from(rootProject.file("THIRD_PARTY_NOTICES"))
+			from(rootProject.file("licenses")) {
+				exclude("LICENSE_BlueMap")
+				into("licenses")
+			}
+		}
+	}
+
 	// Removes outdated dependencies pulled in by BTA's manifest.json (same as the template).
 	configurations.configureEach {
 		exclude(group = "org.lwjgl.lwjgl")
