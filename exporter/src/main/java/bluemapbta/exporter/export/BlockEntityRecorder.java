@@ -79,10 +79,17 @@ public final class BlockEntityRecorder {
 		return active;
 	}
 
+	private static int savedTicks;
+
 	public static void start() {
 		active = true;
 		// renderers that roll dice with the world's random get the same rolls in every export (see EntityMixin)
 		net.minecraft.client.world.WorldEmpty.INSTANCE.rand.setSeed(0x5EED);
+		// renderers that animate with the client's tick counter (the Aether's colour-cycling jebber orb) draw their
+		// first frame, not whichever one the export happened to hit; restored in stop()
+		var minecraft = net.minecraft.client.Minecraft.getMinecraft();
+		savedTicks = minecraft.ticksRan;
+		minecraft.ticksRan = 0;
 		boundId = -1;
 		boundName = "none";
 		quads.clear();
@@ -91,6 +98,7 @@ public final class BlockEntityRecorder {
 
 	public static List<Quad> stop() {
 		active = false;
+		net.minecraft.client.Minecraft.getMinecraft().ticksRan = savedTicks;
 		return new ArrayList<>(quads);
 	}
 

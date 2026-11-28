@@ -68,7 +68,10 @@ final class SavedFields {
 		} else if (te instanceof net.minecraft.core.block.entity.TileEntityFlowerJar) {
 			// the plant: any block tagged as plantable in a jar (mods can add to the tag), with its data
 			List<Value> values = new ArrayList<>();
-			for (Block<?> plant : net.minecraft.core.block.Blocks.blockMap.values()) {
+			// by id: blockMap is a HashMap, whose order can change with the order mods register their blocks
+			List<Block<?>> plants = new ArrayList<>(net.minecraft.core.block.Blocks.blockMap.values());
+			plants.sort(Comparator.comparingInt(Block::id));
+			for (Block<?> plant : plants) {
 				if (!net.minecraft.core.block.Blocks.hasTag(plant, net.minecraft.core.block.tag.BlockTags.PLANTABLE_IN_JAR)) continue;
 				// all of the data byte: stacked flowers keep their count in bits 5-6
 				for (int data = 0; data < 256; data++) {

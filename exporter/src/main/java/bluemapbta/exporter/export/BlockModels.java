@@ -312,7 +312,23 @@ final class BlockModels {
 				return particle;
 			}
 		} catch (RuntimeException ignored) {}
-		return faces.isEmpty() ? null : faces.get(0).icon();
+		// the highest face (ties: by texture name), not the first drawn: some models draw their faces in a different
+		// order each time (a Signal Industries bonsai), which would change the pack's content hash
+		Face best = null;
+		double bestY = 0;
+		String bestName = null;
+		for (Face face : faces) {
+			if (face.icon() == null) continue;
+			double y = 0;
+			for (double[] c : face.corners()) y += c[1] / 4;
+			String name = texturePath(face.icon());
+			if (best == null || y > bestY || (y == bestY && name.compareTo(bestName) < 0)) {
+				best = face;
+				bestY = y;
+				bestName = name;
+			}
+		}
+		return best == null ? null : best.icon();
 	}
 
 	/** Renders one block alone (surrounded by air) and returns its faces, relative to the block. */
