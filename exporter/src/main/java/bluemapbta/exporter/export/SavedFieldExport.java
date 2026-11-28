@@ -215,45 +215,74 @@ final class SavedFieldExport {
 		}
 	}
 
-	/** Blocks with saved fields: a multipart blockstate (the base look by meta and changing fields, plus parts). */
+	/**
+	 * Blocks with saved fields: a multipart blockstate (the base look by meta and changing fields, plus parts). Each
+	 * part is listed once: meta values that only differ in their rotation share it (the rotation is applied by meta,
+	 * {@code btaYRotation}), and a part that is the same for several looks (a sign picture on every colour of painted
+	 * sign) lists all their meta values. A painted sign post has 16 facings x 16 colours: 60 parts instead of 11,520.
+	 */
 	static JsonObject fieldBlockState(String modelBase, BlockExport export) {
 		dropRedundantJoinedValues(export);
-		Map<String, List<Integer>> groups = new LinkedHashMap<>();
+		// meta values by base look, and by rotation
+		Map<Integer, List<Integer>> metasByIndex = new LinkedHashMap<>();
+		Map<Float, List<Integer>> metasByRotation = new TreeMap<>();
 		for (int meta = 0; meta < PackExporter.META_VALUES; meta++) {
-			groups.computeIfAbsent(export.modelIndexByMeta[meta] + "|" + export.yRotationByMeta[meta], k -> new ArrayList<>()).add(meta);
-		}
-		JsonArray multipart = new JsonArray();
-		for (Map.Entry<String, List<Integer>> group : groups.entrySet()) {
-			int meta = group.getValue().get(0);
-			int index = export.modelIndexByMeta[meta];
+			metasByIndex.computeIfAbsent(export.modelIndexByMeta[meta], k -> new ArrayList<>()).add(meta);
 			float y = export.yRotationByMeta[meta];
-			StringBuilder metas = new StringBuilder();
-			for (int m : group.getValue()) metas.append(metas.length() == 0 ? "" : "|").append(m);
-			Map<Map<String, String>, Integer> models = export.fieldModels.getOrDefault(index, Map.of(Map.of(), index));
-			for (Map.Entry<Map<String, String>, Integer> model : models.entrySet()) {
-				multipart.add(part(metas.toString(), model.getKey(), null, null, modelBase + "/" + model.getValue(), y));
+			if (y != 0) metasByRotation.computeIfAbsent(y, k -> new ArrayList<>()).add(meta);
+		}
+		// parts (by when-without-meta and model) with the meta values they apply to, in first-seen order
+		Map<String, JsonObject> whens = new LinkedHashMap<>();
+		Map<String, String> models = new HashMap<>();
+		Map<String, SortedSet<Integer>> metas = new HashMap<>();
+		for (Map.Entry<Integer, List<Integer>> group : metasByIndex.entrySet()) {
+			int index = group.getKey();
+			Map<Map<String, String>, Integer> fieldModels = export.fieldModels.getOrDefault(index, Map.of(Map.of(), index));
+			for (Map.Entry<Map<String, String>, Integer> model : fieldModels.entrySet()) {
+				addPart(whens, models, metas, model.getKey(), null, null, modelBase + "/" + model.getValue(), group.getValue());
 			}
 			for (FieldPart p : export.fieldParts.getOrDefault(index, List.of())) {
-				multipart.add(part(metas.toString(), p.combination(), p.property(), p.value(), p.model(), y));
+				addPart(whens, models, metas, p.combination(), p.property(), p.value(), p.model(), group.getValue());
 			}
 		}
+		JsonArray multipart = new JsonArray();
+		for (Map.Entry<String, JsonObject> part : whens.entrySet()) {
+			JsonObject when = new JsonObject();
+			SortedSet<Integer> m = metas.get(part.getKey());
+			if (m.size() < PackExporter.META_VALUES) when.addProperty("meta", join(m));
+			part.getValue().entrySet().forEach(e -> when.add(e.getKey(), e.getValue()));
+			JsonObject apply = new JsonObject();
+			apply.addProperty("model", models.get(part.getKey()));
+			JsonObject out = new JsonObject();
+			if (!when.isEmpty()) out.add("when", when); // a part for every look (the gold mesh's frame)
+			out.add("apply", apply);
+			multipart.add(out);
+		}
 		JsonObject blockState = new JsonObject();
+		if (!metasByRotation.isEmpty()) {
+			JsonObject rotation = new JsonObject();
+			metasByRotation.forEach((y, m) -> rotation.addProperty(Float.toString(y), join(m)));
+			blockState.add("btaYRotation", rotation);
+		}
 		blockState.add("multipart", multipart);
 		return blockState;
 	}
 
-	private static JsonObject part(String metas, Map<String, String> properties, String property, String value, String model, float y) {
+	private static void addPart(Map<String, JsonObject> whens, Map<String, String> models, Map<String, SortedSet<Integer>> metas,
+								Map<String, String> properties, String property, String value, String model, List<Integer> forMetas) {
 		JsonObject when = new JsonObject();
-		when.addProperty("meta", metas);
 		properties.forEach(when::addProperty);
 		if (property != null) when.addProperty(property, value);
-		JsonObject apply = new JsonObject();
-		apply.addProperty("model", model);
-		if (y != 0) apply.addProperty("y", y);
-		JsonObject part = new JsonObject();
-		part.add("when", when);
-		part.add("apply", apply);
-		return part;
+		String key = when + "|" + model;
+		whens.putIfAbsent(key, when);
+		models.putIfAbsent(key, model);
+		metas.computeIfAbsent(key, k -> new TreeSet<>()).addAll(forMetas);
+	}
+
+	private static String join(Collection<Integer> metas) {
+		StringBuilder out = new StringBuilder();
+		for (int m : metas) out.append(out.length() == 0 ? "" : "|").append(m);
+		return out.toString();
 	}
 
 	/** {@code btaBlockEntities.json} entries: which saved fields the map reads, and the values the export recorded. */

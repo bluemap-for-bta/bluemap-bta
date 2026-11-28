@@ -52,7 +52,7 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	static final int FORMAT = 43;
+	static final int FORMAT = 44;
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the content hash>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
