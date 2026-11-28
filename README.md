@@ -137,3 +137,6 @@ cd bluemap-bta
 ```
 
 Both jars are in `build/libs/`. (`bluemap` includes the BlueMapAPI fork, `bluemap-api`, as a submodule.)
+
+GitHub Actions does the same on every push and pull request (`.github/workflows/build.yml`) and keeps both jars
+as a download on the run's page. Pushing a tag `v<version>` also creates a draft release with both jars attached.
