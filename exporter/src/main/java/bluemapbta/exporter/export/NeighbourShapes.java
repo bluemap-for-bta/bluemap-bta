@@ -20,9 +20,12 @@ import java.util.*;
  * <li>At each of those positions, try every block state and sort them into groups by the picture they produce
  * (faces on the block's side towards that neighbour are ignored: whether they're hidden is BlueMap's culling).
  * The group of an empty position is group 0. Positions where everything looks the same are dropped.</li>
- * <li>Render every combination of groups and write it as the variant {@code n=<meta class>.<group>.<group>...};
- * the table in {@code btaNeighbours.json} lets the map renderer find the groups of the real neighbours.</li>
+ * <li>Render every combination of groups; the table in {@code btaNeighbours.json} gives the model of each, and
+ * lets the map renderer find the groups of the real neighbours. Large tables are then compacted exactly
+ * ({@link NeighbourTable#factor}).</li>
  * </ol>
+ * BTA's own redstone wire, which is in every pack, takes a shortcut instead of rendering its 1.7 million combinations:
+ * see {@link Dependent#wireSides}. Mod blocks always get every combination rendered, as nothing can be assumed about them.
  * Runs after all blocks are exported (the candidates' looks must be known), in small steps on the main thread.
  */
 final class NeighbourShapes {
@@ -68,6 +71,7 @@ final class NeighbourShapes {
 	 * its blockstate) and true is returned.
 	 */
 	boolean addIfDependent(Block<?> block, BlockModel<?> model, PackExporter.BlockExport export) {
+		if (isBtaNeighbourIndependent(block, model)) return false;
 		int[] reps = representativeMetas(export.modelIndexByMeta);
 		Set<List<Integer>> positions = new TreeSet<>(Comparator.comparing(Object::toString));
 		FakeWorld world = exporter.blockModels.world;
@@ -95,6 +99,17 @@ final class NeighbourShapes {
 		return true;
 	}
 
+	/**
+	 * BTA's own blocks whose model reads neighbours but whose look never depends on them, so the (slow) search is
+	 * skipped: the ruby glass conduit picks its model from its meta alone ({@code BlockModelConduit.resolveState}); its
+	 * reads come from the shared static-model drawing. It has 254 looks, so the search took about a minute of export
+	 * work to find no position that matters (BTA 8.0.1). Exact BTA classes only: mod blocks always get the search.
+	 */
+	private static boolean isBtaNeighbourIndependent(Block<?> block, BlockModel<?> model) {
+		return model.getClass() == net.minecraft.client.render.block.model.BlockModelConduit.class
+				&& "minecraft".equals(block.namespaceId().namespace());
+	}
+
 	/** How far the second pass is (0-1), for the progress display. */
 	double progress() {
 		if (dependents.isEmpty() || current >= dependents.size()) return 1;
@@ -108,11 +123,17 @@ final class NeighbourShapes {
 			startNanos = System.nanoTime();
 			candidates = buildCandidates();
 		}
-		if (dependents.get(current).step()) {
+		Dependent dependent = dependents.get(current);
+		long start = System.nanoTime();
+		boolean done = dependent.step();
+		dependent.nanos += System.nanoTime() - start;
+		if (done) {
 			current++;
 			if (current == dependents.size()) {
-				BlueMapClient.LOGGER.info("BlueMap for BTA: {} blocks depend on their neighbours ({} variants, {} ms)",
-						dependents.size(), variantCount, (System.nanoTime() - startNanos) / 1_000_000);
+				String slowest = dependents.stream().sorted(Comparator.comparingLong((Dependent d) -> -d.nanos)).limit(5)
+						.map(d -> d.block.namespaceId() + " " + d.nanos / 1_000_000 + " ms").collect(java.util.stream.Collectors.joining(", "));
+				BlueMapClient.LOGGER.info("BlueMap for BTA: {} blocks depend on their neighbours ({} variants, {} ms; most work: {})",
+						dependents.size(), variantCount, (System.nanoTime() - startNanos) / 1_000_000, slowest);
 			}
 		}
 		return true;
@@ -156,6 +177,8 @@ final class NeighbourShapes {
 		final PackExporter.BlockExport export;
 		final List<List<Integer>> positions;
 		final int[] reps;
+		final boolean btaWire;
+		long nanos; // work time, for the log
 
 		// grouping
 		int position, candidate = -1;
@@ -168,6 +191,11 @@ final class NeighbourShapes {
 		int[] groupCounts;
 		int combination, rep, combinations;
 		int[] modelTable; // model index per (rep, combination): rep * combinations + combination
+		// BTA's wire: rendered combinations by (rep << 32 | combination), and those the refinement still needs
+		Map<Long, Integer> rendered;
+		Set<Long> missing;
+		java.util.concurrent.CompletableFuture<NeighbourTable.Factored> factoring;
+		NeighbourTable.Factored factored;
 
 		Dependent(Block<?> block, BlockModel<?> model, PackExporter.BlockExport export, List<List<Integer>> positions, int[] reps) {
 			this.block = block;
@@ -175,6 +203,7 @@ final class NeighbourShapes {
 			this.export = export;
 			this.positions = positions;
 			this.reps = reps;
+			this.btaWire = block == Blocks.WIRE_REDSTONE;
 		}
 
 		/** Roughly how far this block is (0-1): grouping takes nearly all the time. */
@@ -196,7 +225,10 @@ final class NeighbourShapes {
 					return true;
 				}
 				if (model instanceof BlockModelGenericFenceThin<?> && finishThinFence()) return true;
-				if ((long) combinations * reps.length > MAX_COMBINATIONS) {
+				if (btaWire && wireSides() != null) {
+					rendered = new HashMap<>();
+					missing = new LinkedHashSet<>();
+				} else if ((long) combinations * reps.length > MAX_COMBINATIONS) {
 					// each combination is rendered once: past the limit the export would take very long, so the block
 					// is drawn alone (without its neighbours' influence) on the map
 					String warning = block.namespaceId() + ": " + ((long) combinations * reps.length) + " neighbour combinations"
@@ -206,10 +238,62 @@ final class NeighbourShapes {
 					return true;
 				}
 			}
+			if (rendered != null) return stepWire();
 			if (rep < reps.length) {
 				stepCombination();
 				return false;
 			}
+			if (factoring == null) {
+				// pure computation on the finished table, off the main thread (redstone-wire-sized tables take seconds)
+				int[] table = modelTable, counts = groupCounts;
+				int count = reps.length;
+				factoring = java.util.concurrent.CompletableFuture.supplyAsync(() -> NeighbourTable.factor(table, count, counts));
+				return false;
+			}
+			if (!factoring.isDone()) return false;
+			try {
+				factored = factoring.join();
+			} catch (RuntimeException e) {
+				factored = null; // the plain table still works
+			}
+			finish();
+			return true;
+		}
+
+		/**
+		 * BTA's redstone wire depends on its neighbours side by side: per side (below, level and above it) it is only
+		 * not connected, flat or climbing, so the model is a function of those four states (and its power). The
+		 * classes are found by {@link NeighbourTable#refine} from about 1,700 renders per power level instead of
+		 * 104,976; checked against the fully rendered table of BTA 8.0.1 (all 1.7 million combinations match). The
+		 * grouping still renders every power level: an unpowered wire reacts to powered and unpowered neighbours
+		 * differently from a powered one.
+		 * The clusters (indices into {@code kept}) by side, or null if the positions aren't the expected ones (then
+		 * every combination is rendered).
+		 */
+		private int[][] wireSides() {
+			Map<List<Integer>, List<Integer>> sides = new LinkedHashMap<>();
+			for (int k = 0; k < kept.size(); k++) {
+				List<Integer> p = positions.get(kept.get(k));
+				if (Math.abs(p.get(0)) + Math.abs(p.get(2)) != 1 || Math.abs(p.get(1)) > 1) return null;
+				sides.computeIfAbsent(List.of(p.get(0), p.get(2)), x -> new ArrayList<>()).add(k);
+			}
+			if (sides.size() != 4) return null;
+			return sides.values().stream().map(l -> l.stream().mapToInt(Integer::intValue).toArray()).toArray(int[][]::new);
+		}
+
+		/** One step of the wire's shortcut: render one combination the refinement asked for, or run it again. */
+		private boolean stepWire() {
+			if (!missing.isEmpty()) {
+				Iterator<Long> it = missing.iterator();
+				long key = it.next();
+				it.remove();
+				rendered.put(key, renderCombination((int) (key >>> 32), (int) key));
+				return false;
+			}
+			NeighbourTable.Factored result = NeighbourTable.refine(reps.length, groupCounts, wireSides(),
+					(r, c) -> rendered.getOrDefault((long) r << 32 | c, -1), missing);
+			if (result == null) return false;
+			factored = result;
 			finish();
 			return true;
 		}
@@ -282,11 +366,20 @@ final class NeighbourShapes {
 		}
 
 		private void stepCombination() {
+			if (modelTable == null) modelTable = new int[reps.length * combinations];
+			modelTable[rep * combinations + combination] = renderCombination(rep, combination);
+			if (++combination >= combinations) {
+				combination = 0;
+				rep++;
+			}
+		}
+
+		/** Renders the block at reps[rep] with the groups' stand-ins around it; its model index. */
+		private int renderCombination(int rep, int combination) {
 			int meta = reps[rep];
 			FakeWorld world = exporter.blockModels.world;
 			world.clear();
 			world.set(AT[0], AT[1], AT[2], block, meta);
-			if (modelTable == null) modelTable = new int[reps.length * combinations];
 			int rest = combination;
 			for (int k = 0; k < kept.size(); k++) {
 				int group = rest % groupCounts[k];
@@ -302,18 +395,8 @@ final class NeighbourShapes {
 			} catch (Throwable t) {
 				faces = null;
 			}
-			int index;
-			if (faces == null) {
-				index = export.modelIndexByMeta[meta];
-			} else {
-				index = exporter.blockModels.modelIndex(export, block, model, meta, faces, false);
-			}
-			modelTable[rep * combinations + combination] = index;
-
-			if (++combination >= combinations) {
-				combination = 0;
-				rep++;
-			}
+			if (faces == null) return export.modelIndexByMeta[meta];
+			return exporter.blockModels.modelIndex(export, block, model, meta, faces, false);
 		}
 
 		/**
@@ -419,7 +502,8 @@ final class NeighbourShapes {
 			// there are (redstone wire: over a million)
 			JsonObject variants = new JsonObject();
 			int maxIndex = 0;
-			for (int index : new TreeSet<>(Arrays.stream(modelTable).boxed().toList())) {
+			int[] models = factored != null ? factored.table() : modelTable;
+			for (int index : new TreeSet<>(Arrays.stream(models).boxed().toList())) {
 				JsonObject variant = new JsonObject();
 				variant.addProperty("model", PackExporter.modelBase(block) + "/" + index);
 				variants.add("m=" + index, variant);
@@ -455,7 +539,26 @@ final class NeighbourShapes {
 			JsonArray counts = new JsonArray();
 			for (int c : groupCounts) counts.add(c);
 			entry.add("groupCounts", counts);
-			entry.add("table", encodeTable(modelTable, maxIndex));
+			if (factored != null) {
+				JsonArray clusters = new JsonArray();
+				for (int i = 0; i < factored.clusters().length; i++) {
+					JsonObject cluster = new JsonObject();
+					JsonArray at = new JsonArray();
+					for (int k : factored.clusters()[i]) at.add(k);
+					cluster.add("positions", at);
+					cluster.addProperty("classCount", factored.classCounts()[i]);
+					JsonArray byRep = new JsonArray();
+					for (int[][] classOf : factored.classOf()) {
+						JsonArray classes = new JsonArray();
+						for (int c : classOf[i]) classes.add(c);
+						byRep.add(classes);
+					}
+					cluster.add("classes", byRep);
+					clusters.add(cluster);
+				}
+				entry.add("clusters", clusters);
+			}
+			entry.add("table", encodeTable(models, maxIndex));
 			table.add(block.namespaceId().toString(), entry);
 		}
 
