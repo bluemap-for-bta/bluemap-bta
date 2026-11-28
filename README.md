@@ -26,7 +26,9 @@ server console show the steps below.
 
 ## What you need
 
-- Better than Adventure! **8.0.1**. Each release of this mod is built for one BTA version (e.g. `1.0.0+8.0.1`).
+- Better than Adventure! **8.0.1**. Each release of this mod is built for one BTA version (e.g. `0.1.0+8.0.1`).
+  Versions stay below 1.0 for now: each minor version (0.2.0, 0.3.0, ...) may change things that need a new
+  resource pack export, and patch versions (0.1.1) only fix bugs. The part after `+` is the BTA version.
 - Fabric Loader for BTA (Babric) 0.18.4-bta.11 or newer, Halplibe 6.2.0, Java 17 or newer.
 - Memory: BlueMap for BTA needs about 0.5 GB on top of what the server already uses (measured with six content
   mods and five maps). Give the server at least 1 GB more than before, e.g. `-Xmx3G` instead of `-Xmx2G`.
