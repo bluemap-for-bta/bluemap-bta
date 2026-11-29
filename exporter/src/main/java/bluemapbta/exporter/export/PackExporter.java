@@ -52,7 +52,9 @@ import java.util.zip.ZipOutputStream;
 public final class PackExporter {
 
 	/** Bump to force a re-export after changing what the exporter writes. */
-	static final int FORMAT = 44;
+	static final int FORMAT = 45;
+	/** Suffix of a block's id for its look in retro worlds (see {@link ExportLook}): {@code block/door_dungeon_bronze.retro}. */
+	static final String RETRO_SUFFIX = ".retro";
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the content hash>.zip}. */
 	public static final String PACK_PREFIX = "bluemap-bta-resources-", PACK_SUFFIX = ".zip";
 	private static final int HASH_LENGTH = 16;
@@ -78,6 +80,12 @@ public final class PackExporter {
 	final List<Block<?>> blocks;
 	private int blockIndex = 0;
 	private int meta = 0;
+	/** The retro pass (after the neighbour shapes): blocks that asked whether the world is retro, drawn again. */
+	private List<Block<?>> retroBlocks;
+	private int retroIndex;
+	private boolean retroPass;
+	/** Per block: its normal export's output, to drop a retro export that comes out the same. */
+	private final Map<Block<?>, String> normalOutput = new HashMap<>();
 	private BlockExport current;
 	final Map<String, String> files = new LinkedHashMap<>(); // zip path -> JSON text
 	private final JsonObject blockColors = new JsonObject();
@@ -170,14 +178,19 @@ public final class PackExporter {
 		if (writing) return true;
 		steps++;
 		long deadline = System.nanoTime() + budgetNanos;
-		while (System.nanoTime() < deadline) {
-			long t0 = System.nanoTime();
-			int phase = phase();
-			try {
-				if (stepOnce()) return true;
-			} finally {
-				phaseNanos[phase] += System.nanoTime() - t0;
+		ExportLook.begin();
+		try {
+			while (System.nanoTime() < deadline) {
+				long t0 = System.nanoTime();
+				int phase = phase();
+				try {
+					if (stepOnce()) return true;
+				} finally {
+					phaseNanos[phase] += System.nanoTime() - t0;
+				}
 			}
+		} finally {
+			ExportLook.end();
 		}
 		return false;
 	}
@@ -233,6 +246,27 @@ public final class PackExporter {
 				return false;
 			}
 			// second pass: blocks whose look depends on their neighbours (all blocks' models must be known)
+			if (shapes.step()) return false;
+			// retro pass: blocks whose model asked whether the world is retro (in any of the passes so far), drawn
+			// again as in a retro world, under their id + ".retro"; then their neighbour shapes
+			if (retroBlocks == null) {
+				retroBlocks = new ArrayList<>(ExportLook.askedRetro);
+				retroBlocks.removeIf(b -> !exportedKeys.contains(b.namespaceId().toString()) || models.getDispatch(b) instanceof BlockModelFluid);
+				retroBlocks.sort(Comparator.comparingInt(Block::id));
+				if (!retroBlocks.isEmpty()) BlueMapClient.LOGGER.info("BlueMap for BTA: {} blocks asked whether the world is retro; drawing them again: {}",
+						retroBlocks.size(), retroBlocks.stream().map(b -> b.namespaceId().toString()).collect(java.util.stream.Collectors.joining(", ")));
+			}
+			if (retroIndex < retroBlocks.size()) {
+				retroPass = true;
+				ExportLook.retro = true;
+				try {
+					stepBlock(retroBlocks.get(retroIndex));
+				} finally {
+					ExportLook.retro = false;
+					retroPass = false;
+				}
+				return false;
+			}
 			if (shapes.step()) return false;
 			// then copy the textures and colour maps out of the game, one at a time
 			if (copyWork == null) copyWork = copyWork();
@@ -294,7 +328,8 @@ public final class PackExporter {
 
 	/** One unit of work on a block: one metadata value, or the whole block for fluids and skipped blocks. */
 	private void stepBlock(Block<?> block) {
-		String key = block.namespaceId().toString();
+		NamespaceID exportId = exportId(block, retroPass);
+		String key = exportId.toString();
 		BlockModel<?> model = models.getDispatch(block);
 		if (block == Blocks.AIR) {
 			nextBlock();
@@ -303,8 +338,8 @@ public final class PackExporter {
 		// blocks BTA draws nothing for (signs, flags, statues: their tile entity is drawn instead; moving pistons, upper
 		// statue halves) get a model too: the tile entity's look, or empty
 		if (model == null) {
-			skipped.add(key); // the placeholder pack stays the fallback
-			shapes.recordMetaClasses(block, null);
+			if (!retroPass) skipped.add(key); // the placeholder pack stays the fallback
+			if (!retroPass) shapes.recordMetaClasses(block, null);
 			nextBlock();
 			return;
 		}
@@ -324,7 +359,7 @@ public final class PackExporter {
 
 		try {
 			if (current == null) {
-				current = new BlockExport(colors.getDispatch(block));
+				current = new BlockExport(colors.getDispatch(block), exportId, retroPass);
 				current.hasBlockEntity = BlockEntityLooks.hasRenderer(block);
 				if (current.hasBlockEntity) current.fields = SavedFields.fields(block);
 				if (current.hasBlockEntity) current.attachments = HeldItemLooks.attachments(block);
@@ -360,33 +395,38 @@ public final class PackExporter {
 				if (++meta < META_VALUES || !current.fieldWork.isEmpty()) return;
 			}
 			current.cullsIdentical = blockModels.cullsIdentical(block, model);
-			shapes.recordMetaClasses(block, current.lookClassByMeta());
+			if (!retroPass) shapes.recordMetaClasses(block, current.lookClassByMeta());
 			if (!shapes.addIfDependent(block, model, current)) finishBlock(block, current, null);
 		} catch (Throwable t) {
 			warnings.add(key + ": " + t);
-			skipped.add(key); // not written: the placeholder pack stays the fallback
+			if (!retroPass) skipped.add(key); // not written: the placeholder pack stays the fallback
 			BlueMapClient.LOGGER.warn("BlueMap for BTA: exporting {} failed", key, t);
 		}
 		nextBlock();
 	}
 
 	private void nextBlock() {
-		blockIndex++;
+		if (retroPass) retroIndex++;
+		else blockIndex++;
 		meta = 0;
 		current = null;
 	}
 
 	/** Writes the block's blockstate, models, colours and properties; {@code variants} replaces the per-meta ones. */
-	void finishBlock(Block<?> block, BlockExport export, JsonObject variantsOverride) {
-		finishBlock(block, export, variantsOverride, null);
+	boolean finishBlock(Block<?> block, BlockExport export, JsonObject variantsOverride) {
+		return finishBlock(block, export, variantsOverride, null, "");
 	}
 
-	/** As above; {@code blockStateOverride} (e.g. a multipart one) replaces the whole blockstate. */
-	void finishBlock(Block<?> block, BlockExport export, JsonObject variantsOverride, JsonObject blockStateOverride) {
+	/**
+	 * As above; {@code blockStateOverride} (e.g. a multipart one) replaces the whole blockstate, and {@code more} (the
+	 * neighbour table entry) counts when comparing a retro export with the normal one. False if this was a retro export
+	 * that came out the same as the normal one: then nothing is written, and the map uses the normal look.
+	 */
+	boolean finishBlock(Block<?> block, BlockExport export, JsonObject variantsOverride, JsonObject blockStateOverride, String more) {
 		if (blockStateOverride != null && variantsOverride == null) variantsOverride = new JsonObject();
-		NamespaceID id = block.namespaceId();
+		NamespaceID id = export.id;
 		String key = id.toString();
-		String modelBase = modelBase(block);
+		String modelBase = modelBase(id);
 		JsonObject variants = variantsOverride != null ? variantsOverride : new JsonObject();
 		for (int meta = 0; variantsOverride == null && meta < META_VALUES; meta++) {
 			int index = export.modelIndexByMeta[meta];
@@ -399,14 +439,17 @@ public final class PackExporter {
 		}
 		JsonObject blockState = new JsonObject();
 		blockState.add("variants", variants);
-		if (variantsOverride == null && !export.fields.isEmpty()) {
-			blockState = SavedFieldExport.fieldBlockState(modelBase, export);
-			savedFields.addBlockEntityRule(key, export);
-		}
+		if (variantsOverride == null && !export.fields.isEmpty()) blockState = SavedFieldExport.fieldBlockState(modelBase, export);
+		if (blockStateOverride != null) blockState = blockStateOverride;
+		// the output without the block's own id, to compare the retro export with the normal one
+		String output = GSON.toJson(blockState).replace(modelBase + "/", "<model>/") + "\n" + String.join("\n", export.models)
+				+ "\n" + more.replace(key, "<id>");
+		if (!export.retro) normalOutput.put(block, output);
+		else if (output.equals(normalOutput.get(block))) return false;
+		if (variantsOverride == null && !export.fields.isEmpty()) savedFields.addBlockEntityRule(key, export);
 		if (variantsOverride == null && !export.attachments.isEmpty()) savedFields.addAttachmentRules(key, export);
 		if (variantsOverride == null && export.text != null) savedFields.addTextRule(key, export);
 		if (variantsOverride == null && export.pixels != null && !export.pixelSurfaces.isEmpty()) savedFields.addPixelsRule(key, export);
-		if (blockStateOverride != null) blockState = blockStateOverride;
 		files.put("assets/" + id.namespace() + "/blockstates/" + id.value() + ".json", GSON.toJson(blockState));
 		for (int i = 0; i < export.models.size(); i++) {
 			files.put("assets/" + NAMESPACE + "/models/extracted/" + id.namespace() + "/" + id.value() + "/" + i + ".json",
@@ -421,11 +464,17 @@ public final class PackExporter {
 		if (export.cullsIdentical) props.addProperty("cullingIdentical", true);
 		blockProperties.add(key, props);
 		exportedKeys.add(key);
+		return true;
 	}
 
-	static String modelBase(Block<?> block) {
-		NamespaceID id = block.namespaceId();
+	static String modelBase(NamespaceID id) {
 		return NAMESPACE + ":extracted/" + id.namespace() + "/" + id.value();
+	}
+
+	/** The id a block's export is written under: its own, or for its look in retro worlds its id + ".retro". */
+	static NamespaceID exportId(Block<?> block, boolean retro) {
+		NamespaceID id = block.namespaceId();
+		return retro ? new NamespaceID(id.namespace(), id.value() + RETRO_SUFFIX) : id;
 	}
 
 	/** Copies what the pack needs from the game (main thread), then encodes and writes the zip on a background thread. */
@@ -525,6 +574,9 @@ public final class PackExporter {
 
 	final class BlockExport {
 		final BlockColor blockColor;
+		/** The id the export is written under (see {@link #exportId}), and whether it's the retro look. */
+		final NamespaceID id;
+		final boolean retro;
 		final Map<String, Integer> modelIndex = new HashMap<>();
 		/** Model index by exact render (see {@link BlockModels#renderKey}), to skip rebuilding identical meta values. */
 		final Map<String, Integer> modelIndexByRender = new HashMap<>();
@@ -567,6 +619,8 @@ public final class PackExporter {
 		final Set<String> failedValues = new HashSet<>();
 		/** By base model: parts added for an additive field's value, per combination of the changing fields. */
 		final Map<Integer, List<SavedFieldExport.FieldPart>> fieldParts = new HashMap<>();
+		/** By base model: values of an additive field that also change the block's own look (see SavedFieldExport). */
+		final Map<Integer, List<SavedFieldExport.BodySwap>> bodySwaps = new HashMap<>();
 
 		/** Same model and same rotation: same look (for the neighbour table's meta classes). */
 		int[] lookClassByMeta() {
@@ -575,8 +629,10 @@ public final class PackExporter {
 			return classes;
 		}
 
-		BlockExport(BlockColor blockColor) {
+		BlockExport(BlockColor blockColor, NamespaceID id, boolean retro) {
 			this.blockColor = blockColor;
+			this.id = id;
+			this.retro = retro;
 		}
 
 		void writeColors(String key, JsonObject blockColors) {

@@ -339,6 +339,14 @@ final class BlockModels {
 		return renderPrepared(model, at);
 	}
 
+	/** As {@link #render}, with this tile entity (e.g. holding saved data) at the block's position. */
+	List<Face> renderWith(Block<?> block, BlockModel<?> model, int meta, int[] at, net.minecraft.core.block.entity.TileEntity tileEntity) {
+		world.clear();
+		world.set(at[0], at[1], at[2], block, meta);
+		world.setTileEntity(at[0], at[1], at[2], tileEntity);
+		return renderPrepared(model, at);
+	}
+
 	/** Draws a block model; a model that leaves GLRenderer frames pushed (e.g. throwing halfway) has them popped. */
 	static void render(BlockModel<?> model, net.minecraft.client.render.tessellator.TessellatorGeneral tess,
 					   net.minecraft.core.world.WorldSource world, TilePos pos) {

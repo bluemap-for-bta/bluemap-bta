@@ -63,6 +63,14 @@ public final class FakeWorld implements WorldSource {
 		tileEntities.remove(key);
 	}
 
+	/** Puts a tile entity at a block's position (e.g. with saved data); {@link #set} there removes it. */
+	public void setTileEntity(int x, int y, int z, TileEntity tileEntity) {
+		tileEntities.put(key(x, y, z), tileEntity);
+	}
+
+	/** How often a tile entity was asked for (to find block models that read their tile entity). */
+	public int tileEntityReads;
+
 	/** Called with every position whose block is read (null: no listener). */
 	public Consumer<TilePosc> readListener;
 
@@ -85,6 +93,7 @@ public final class FakeWorld implements WorldSource {
 	 */
 	@Override
 	public TileEntity getTileEntity(TilePosc pos) {
+		tileEntityReads++;
 		Entry e = get(pos);
 		if (e == null || e.block.entitySupplier == null) return null;
 		return tileEntities.computeIfAbsent(key(pos.x(), pos.y(), pos.z()), k -> {

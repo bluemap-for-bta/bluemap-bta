@@ -125,13 +125,19 @@ final class NeighbourShapes {
 		}
 		Dependent dependent = dependents.get(current);
 		long start = System.nanoTime();
-		boolean done = dependent.step();
+		boolean done;
+		ExportLook.retro = dependent.export.retro; // a block's retro look (see PackExporter's retro pass)
+		try {
+			done = dependent.step();
+		} finally {
+			ExportLook.retro = false;
+		}
 		dependent.nanos += System.nanoTime() - start;
 		if (done) {
 			current++;
 			if (current == dependents.size()) {
 				String slowest = dependents.stream().sorted(Comparator.comparingLong((Dependent d) -> -d.nanos)).limit(5)
-						.map(d -> d.block.namespaceId() + " " + d.nanos / 1_000_000 + " ms").collect(java.util.stream.Collectors.joining(", "));
+						.map(d -> d.export.id + " " + d.nanos / 1_000_000 + " ms").collect(java.util.stream.Collectors.joining(", "));
 				BlueMapClient.LOGGER.info("BlueMap for BTA: {} blocks depend on their neighbours ({} variants, {} ms; most work: {})",
 						dependents.size(), variantCount, (System.nanoTime() - startNanos) / 1_000_000, slowest);
 			}
@@ -448,7 +454,7 @@ final class NeighbourShapes {
 				if (top.get(d).isEmpty() || side.get(d).isEmpty()) return false;
 			}
 
-			String base = PackExporter.modelBase(block) + "/";
+			String base = PackExporter.modelBase(export.id) + "/";
 			JsonArray multipart = new JsonArray();
 			multipart.add(part("post", "true", base + exporter.blockModels.modelIndex(export, block, model, meta, post, false)));
 			for (int d = 0; d < 4; d++) {
@@ -457,8 +463,6 @@ final class NeighbourShapes {
 			}
 			JsonObject blockState = new JsonObject();
 			blockState.add("multipart", multipart);
-			exporter.finishBlock(block, export, null, blockState);
-			variantCount += multipart.size();
 
 			JsonObject entry = new JsonObject();
 			JsonArray pos = new JsonArray();
@@ -472,7 +476,10 @@ final class NeighbourShapes {
 			entry.add("positions", pos);
 			entry.add("groups", groups);
 			entry.addProperty("thinFence", true);
-			table.add(block.namespaceId().toString(), entry);
+			if (exporter.finishBlock(block, export, null, blockState, entry.toString())) {
+				table.add(export.id.toString(), entry);
+				variantCount += multipart.size();
+			}
 			return true;
 		}
 
@@ -505,16 +512,14 @@ final class NeighbourShapes {
 			int[] models = factored != null ? factored.table() : modelTable;
 			for (int index : new TreeSet<>(Arrays.stream(models).boxed().toList())) {
 				JsonObject variant = new JsonObject();
-				variant.addProperty("model", PackExporter.modelBase(block) + "/" + index);
+				variant.addProperty("model", PackExporter.modelBase(export.id) + "/" + index);
 				variants.add("m=" + index, variant);
-				variantCount++;
 				maxIndex = Math.max(maxIndex, index);
 			}
 			// fallback for states the table can't resolve: the block alone
 			JsonObject fallback = new JsonObject();
-			fallback.addProperty("model", PackExporter.modelBase(block) + "/" + export.modelIndexByMeta[0]);
+			fallback.addProperty("model", PackExporter.modelBase(export.id) + "/" + export.modelIndexByMeta[0]);
 			variants.add("", fallback);
-			exporter.finishBlock(block, export, variants);
 
 			JsonObject entry = new JsonObject();
 			JsonArray pos = new JsonArray();
@@ -559,7 +564,10 @@ final class NeighbourShapes {
 				entry.add("clusters", clusters);
 			}
 			entry.add("table", encodeTable(models, maxIndex));
-			table.add(block.namespaceId().toString(), entry);
+			if (exporter.finishBlock(block, export, variants, null, entry.toString())) {
+				table.add(export.id.toString(), entry);
+				variantCount += variants.size() - 1;
+			}
 		}
 
 		/** The table as base64: unsigned 16-bit little-endian values, or 32-bit ({@code "bits": 32}) for larger indices. */
