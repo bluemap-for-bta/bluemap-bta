@@ -222,8 +222,8 @@ skin. Map changes show up a few seconds after the server saves them. Worlds of a
 different there (e.g. the Aether's dungeon doors) with their retro look.
 
 Content mods' blocks are drawn the way the game draws them, including their tile entities' looks and multiblock
-previews (only where the structure's blocks are still missing). Tested with Signal Industries, Potato Logistics
-and Quite Better than Adventure.
+previews (only where the structure's blocks are still missing). Tested with Signal Industries, Potato Logistics,
+Quite Better than Adventure, Better with Aether and Useless Numerical.
 
 Not shown (yet): moving things (flag wind, spawner mob spin, item bobbing), entities, smooth lighting at night, tinted
 glass darkening what's behind it, what mods' tile entities hold in their saved data (tank levels, items on display,
