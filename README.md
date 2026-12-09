@@ -196,7 +196,8 @@ Open an [issue](https://github.com/bluemap-for-bta/bluemap-bta/issues) with the 
 
 Map files are created for the overworld, the nether and the Drift, and for any dimension added later (e.g. by a
 content mod) when the server next starts. To not get a map for a dimension, delete its file and list the dimension in
-`skip-new-dimensions` in `core.conf`. Caves below sea level are hidden on the overworld map, the nether map hides the
+`skip-new-dimensions` in `core.conf`. A world folder no map uses yet (e.g. after changing the server's
+`level-name`) also gets maps, with a warning in the log that names the new files; delete them if you don't want them. Caves below sea level are hidden on the overworld map, the nether map hides the
 roof; see the comments in each file.
 
 ## Commands
