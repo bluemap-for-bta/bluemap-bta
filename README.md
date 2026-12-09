@@ -86,8 +86,6 @@ can keep playing meanwhile, but it's faster on the title screen.
 one that contains its `mods/` folder) as `bluemap-bta/bluemap-bta-resources-<hash>.zip`. In MultiMC or Prism
 Launcher, right-click the instance and choose **Folder** to find it.
 
-**TODO screenshot:** the title screen with the status line.
-
 ### 2. Copy the pack to the server
 
 In the server's main folder (your ".minecraft" folder, the one with `mods/`), make a folder `bluemap-bta/` and copy
@@ -103,8 +101,6 @@ there) and start the server.
 `http://<your server's address>:8100` and fills in while it renders, areas near players first. If the server runs
 on the computer you're at, `http://localhost:8100` opens it right away. A first render of a large world can take a
 while; players can play meanwhile.
-
-**TODO screenshot:** the map page.
 
 **That's it.** The exporter can stay installed or be removed. On later starts it only checks whether anything that
 affects the blocks changed, and exports again only if so.
@@ -226,9 +222,8 @@ skin. Map changes show up a few seconds after the server saves them. Worlds of a
 different there (e.g. the Aether's dungeon doors) with their retro look.
 
 Content mods' blocks are drawn the way the game draws them, including their tile entities' looks and multiblock
-previews (only where the structure's blocks are still missing). Tested with Signal Industries, Potato Logistics,
-Quite Better than Adventure, Better with Aether and Useless Numerical. **TODO: keep the last two only if your Aether
-check passes.**
+previews (only where the structure's blocks are still missing). Tested with Signal Industries, Potato Logistics
+and Quite Better than Adventure.
 
 Not shown (yet): moving things (flag wind, spawner mob spin, item bobbing), entities, smooth lighting at night, tinted
 glass darkening what's behind it, what mods' tile entities hold in their saved data (tank levels, items on display,
