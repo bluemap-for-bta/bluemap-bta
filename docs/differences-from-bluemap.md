@@ -1,6 +1,6 @@
 # Differences from BlueMap
 
-BlueMap for BTA is built on BlueMap 5.29, so most of [BlueMap's wiki](https://bluemap.bluecolored.de/wiki/) applies:
+BlueMap for BTA is built on BlueMap 5.31, so most of [BlueMap's wiki](https://bluemap.bluecolored.de/wiki/) applies:
 the settings, the web app, markers, running behind a reverse proxy. This page lists where it doesn't. When the wiki
 and this page disagree, this page is right for BlueMap for BTA.
 

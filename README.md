@@ -3,7 +3,7 @@
 ![BlueMap for BTA](docs/banner.png)
 
 A live 3D web map for [Better than Adventure!](https://www.betterthanadventure.net/) servers, built on
-[BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) 5.29. The server renders its worlds and serves the map in a
+[BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) 5.31. The server renders its worlds and serves the map in a
 browser; players join with their normal client, no mod needed.
 
 Unofficial: not affiliated with or endorsed by the BlueMap or Better than Adventure projects. Please don't report
