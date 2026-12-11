@@ -32,6 +32,7 @@ The files are the same as on the wiki's [Configs](https://bluemap.bluecolored.de
 | `pause-checks-while-empty` | `plugin.conf` | New, default on. While nobody is online, the regular full check for changes pauses. Saved changes still show up. |
 | `player-update-interval` | `plugin.conf` | New, default 1000 ms. How often player positions on the map update. |
 | `save-player-changes-first` | `plugin.conf` | New, default on. BTA's autosave writes chunks players changed first (see Rendering). |
+| `list-maps` | `plugin.conf` | New, default `visited`. The map page lists a dimension's map once a player has been there (`explored`: once it has chunks outside the spawn area BTA generates in every dimension; `always`: like BlueMap). The overworld is always listed. |
 | `ambient-light` | `maps/*.conf` | New maps default to 0.1 (overworld, Drift) and 0.3 (nether). Night and dark places are darker than in BlueMap, following BTA's light curve. |
 | `min-inhabited-time`, `ignore-missing-light-data` | `maps/*.conf` | Not in new map files: BTA doesn't save how long players stayed in a chunk (any `min-inhabited-time` above 0 hides the whole map), and its chunks always count as lit. |
 | Storage | `storages/` | Only file storage. The SQL storages (MySQL, MariaDB, PostgreSQL, SQLite) were removed, so the wiki's SQL pages don't apply. |
@@ -59,7 +60,6 @@ To get rid of such a map, delete its file and list the dimension in `skip-new-di
 - The web app is branded "BlueMap for BTA".
 - Player names are shown as plain text with their BTA nickname colour. BlueMap allowed HTML in names; this doesn't,
   since BTA players choose their own nicknames.
-- A prototype "Slice" setting in the menu hides everything above a chosen height, to look inside buildings.
 - After an update of the mod, the web app's files are replaced with the new version. Changes you made to the
   shipped files are overwritten; files you added stay.
 - The built-in web server tells browsers to check for changed map files instead of caching them for a day.

@@ -93,8 +93,9 @@ Launcher, right-click the instance and choose **Folder** to find it.
 ### 2. Copy the pack to the server
 
 In the server's main folder (your ".minecraft" folder, the one with `mods/`), make a folder `bluemap-bta/` with a
-folder `packs/` in it, and copy `bluemap-bta-resources-<hash>.zip` into `bluemap-bta/packs/`. Copy the zip as it is; don't unpack it. On a rented server, use the host's
-file manager or SFTP. When you're done, you should see 
+folder `packs/` in it, and copy `bluemap-bta-resources-<hash>.zip` into `bluemap-bta/packs/`. Copy the zip as it is;
+don't unpack it. On a rented server, use the host's file manager or SFTP. When you're done, the server's main folder
+has `mods/` and, next to it, `bluemap-bta/packs/bluemap-bta-resources-<hash>.zip`.
 
 ### 3. Install the server mod
 
@@ -202,7 +203,8 @@ Open an [issue](https://github.com/bluemap-for-bta/bluemap-bta/issues) with the 
 | `bluemap-bta/` | Rendered tiles, the web app, generated files |
 
 Map files are created for the overworld, the nether and the Drift, and for any dimension added later (e.g. by a
-content mod) when the server next starts. To not get a map for a dimension, delete its file and list the dimension in
+content mod) when the server next starts. The map page lists a dimension's map once a player has been there (reload
+the page to see it); `list-maps` in `plugin.conf` can list them by explored chunks instead, or always. To not get a map for a dimension, delete its file and list the dimension in
 `skip-new-dimensions` in `core.conf`. A world folder no map uses yet (e.g. after changing the server's
 `level-name`) also gets maps, with a warning in the log that names the new files; delete them if you don't want them. Caves below sea level are hidden on the overworld map, the nether map hides the
 roof; see the comments in each file.
