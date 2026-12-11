@@ -29,7 +29,7 @@ and those of **every content mod on your server**. Nobody has to write map suppo
 the blocks are exported once from a real BTA client that has the server's mods installed. That's why there are two
 jars:
 
-- `bluemap-bta-<version>.jar`: the **server mod**. Renders the map and runs the web server.
+- `bluemap-bta-server-<version>.jar`: the **server mod**. Renders the map and runs the web server.
 - `bluemap-bta-exporter-<version>.jar`: a small **client mod** for whoever sets up the map. Started once, it saves
   the blocks as a resource pack (a zip file) for the server. Players don't need it.
 
@@ -99,7 +99,7 @@ has `mods/` and, next to it, `bluemap-bta/packs/bluemap-bta-resources-<hash>.zip
 
 ### 3. Install the server mod
 
-Put `bluemap-bta-<version>.jar` and Halplibe into the server's `mods/` folder (again, skip Halplibe if it's already
+Put `bluemap-bta-server-<version>.jar` and Halplibe into the server's `mods/` folder (again, skip Halplibe if it's already
 there) and start the server.
 
 **You'll see:** the console logs `Using the BTA resource pack bluemap-bta-resources-<hash>.zip`. The map is at
