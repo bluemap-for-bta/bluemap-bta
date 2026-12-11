@@ -45,7 +45,7 @@ final class ItemLookExport {
 						throw e;
 					}
 					if (quads.isEmpty()) return;
-					String look = BlockEntityLooks.lookKey(quads);
+					String look = TileEntityLooks.lookKey(quads);
 					if (d == 0) first[0] = look;
 					else if (look.equals(first[0])) return;
 					models.addProperty(d == 0 ? Integer.toString(item.id) : item.id + "/" + d, savedFields.sharedModel(quads));

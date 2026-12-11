@@ -11,7 +11,7 @@ import net.minecraft.core.world.pos.TilePos;
 import java.util.*;
 
 /**
- * Layer 2 of the block entity design: the saved fields of a tile entity that change its look (statue pose, armour,
+ * Layer 2 of the tile entity design: the saved fields of a tile entity that change its look (statue pose, armour,
  * flower jar plant, spawner mob, sign picture, ...) and the values each can take, as BTA saves them. Also finds what
  * a saved value adds to a look. Main thread only.
  */
@@ -227,10 +227,10 @@ final class SavedFields {
 	 * if some quad of {@code base} is missing from {@code with} (the value doesn't just add to the look). */
 	static JsonArray added(JsonArray base, JsonArray with) {
 		Map<String, Integer> remaining = new HashMap<>();
-		for (var q : base) remaining.merge(BlockEntityLooks.lookKey(single(q.getAsJsonObject())), 1, Integer::sum);
+		for (var q : base) remaining.merge(TileEntityLooks.lookKey(single(q.getAsJsonObject())), 1, Integer::sum);
 		JsonArray extra = new JsonArray();
 		for (var q : with) {
-			String key = BlockEntityLooks.lookKey(single(q.getAsJsonObject()));
+			String key = TileEntityLooks.lookKey(single(q.getAsJsonObject()));
 			Integer n = remaining.get(key);
 			if (n != null && n > 0) remaining.put(key, n - 1);
 			else extra.add(q);

@@ -1,6 +1,6 @@
 package bluemapbta.exporter.mixin;
 
-import bluemapbta.exporter.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.TileEntityRecorder;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Final;
@@ -33,7 +33,7 @@ public abstract class StaticEntityModelMojangMixin {
 
 	@Inject(method = "render", at = @At("HEAD"), cancellable = true)
 	private void bluemapbta$record(CallbackInfo ci) {
-		if (!BlockEntityRecorder.isActive()) return;
+		if (!TileEntityRecorder.isActive()) return;
 		ci.cancel();
 		Matrix4f[] boneMatrices = new Matrix4f[bones.length];
 		for (StaticEntityModelMojang.BoneEntry entry : bones) {
@@ -70,7 +70,7 @@ public abstract class StaticEntityModelMojangMixin {
 				kept++;
 			}
 		}
-		BlockEntityRecorder.addTriangles(xyz, uv, colors, kept, "model");
+		TileEntityRecorder.addTriangles(xyz, uv, colors, kept, "model");
 	}
 
 }

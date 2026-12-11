@@ -1,9 +1,9 @@
 package bluemapbta.server;
 
-import de.bluecolored.bluemap.common.plugin.BtaColorSeasons;
+import de.bluecolored.bluemap.common.plugin.BtaColorContexts;
 import de.bluecolored.bluemap.core.map.hires.block.color.BtaColorizerCalculator;
 import de.bluecolored.bluemap.core.util.Key;
-import de.bluecolored.bluemap.core.world.bta.BtaColorSeason;
+import de.bluecolored.bluemap.core.world.bta.BtaColorContext;
 import net.minecraft.core.world.noise.ImprovedPerlinNoise;
 import net.minecraft.core.world.season.Season;
 import net.minecraft.core.world.season.Seasons;
@@ -22,26 +22,26 @@ import java.util.concurrent.ConcurrentHashMap;
  * Feeds BTA's colour inputs (season, world type, noise) to BlueMap's colour calculation. BTA's worlds may only be
  * read on the server thread, so they are sampled there and BlueMap's threads read the samples.
  */
-final class ColorSeasonSampler {
+final class ColorContextSampler {
 
 	/** BTA's colour noise for tall grass and autumn oak leaves (same seed as BTA's block colours). */
 	private static final ImprovedPerlinNoise COLOR_NOISE = new ImprovedPerlinNoise(new Random(0L));
 	private static final int SAMPLE_INTERVAL_TICKS = 20;
 
-	/** The worlds' colour seasons by dimension. */
-	private final Map<Key, BtaColorSeason> colorSeasons = new ConcurrentHashMap<>();
-	private int ticksSinceColorSeasonSample = 0;
+	/** The worlds' colour contexts by dimension. */
+	private final Map<Key, BtaColorContext> colorContexts = new ConcurrentHashMap<>();
+	private int ticksSinceColorContextSample = 0;
 
 	/** Makes BlueMap's colour calculation use the samples and BTA's noise. */
 	void install() {
-		BtaColorSeasons.setProvider(colorSeasons::get);
+		BtaColorContexts.setProvider(colorContexts::get);
 		BtaColorizerCalculator.setNoise(COLOR_NOISE::getValue);
 	}
 
 	/** Counts a server tick; true when it is time to {@link #sample}. */
 	boolean tickDue() {
-		if (++ticksSinceColorSeasonSample < SAMPLE_INTERVAL_TICKS) return false;
-		ticksSinceColorSeasonSample = 0;
+		if (++ticksSinceColorContextSample < SAMPLE_INTERVAL_TICKS) return false;
+		ticksSinceColorContextSample = 0;
 		return true;
 	}
 
@@ -60,8 +60,8 @@ final class ColorSeasonSampler {
 			boolean retro = type != null && type.hasTag(WorldTypeTags.RETRO);
 
 			Key key = BtaServerWorld.dimensionKey(world.dimension.languageKey);
-			BtaColorSeason sampled = new BtaColorSeason(season, worldType, dimension, retro);
-			if (!sampled.equals(colorSeasons.get(key))) colorSeasons.put(key, sampled);
+			BtaColorContext sampled = new BtaColorContext(season, worldType, dimension, retro);
+			if (!sampled.equals(colorContexts.get(key))) colorContexts.put(key, sampled);
 		}
 	}
 

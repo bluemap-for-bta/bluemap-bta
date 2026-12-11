@@ -17,9 +17,9 @@ import java.util.*;
  */
 final class HeldItemLooks {
 
-	private final BlockEntityLooks looks;
+	private final TileEntityLooks looks;
 
-	HeldItemLooks(BlockEntityLooks looks) {
+	HeldItemLooks(TileEntityLooks looks) {
 		this.looks = looks;
 	}
 
@@ -27,7 +27,7 @@ final class HeldItemLooks {
 	 * Records an item as a statue holds it, in the hand's own frame (the statue applies the hand's transform before
 	 * this call: {@code TileEntityRendererStatue.renderHeldItem}).
 	 */
-	List<BlockEntityRecorder.Quad> recordItem(net.minecraft.core.item.ItemStack stack) {
+	List<TileEntityRecorder.Quad> recordItem(net.minecraft.core.item.ItemStack stack) {
 		// BTA colours block items (grass, leaves, ...) only while drawing them as items
 		var renderBlocks = renderBlocks();
 		boolean inventoryTint = renderBlocks != null && renderBlocks.useInventoryTint;
@@ -49,14 +49,14 @@ final class HeldItemLooks {
 		}
 	}
 
-	private List<BlockEntityRecorder.Quad> recordItemInternal(net.minecraft.core.item.ItemStack stack) {
+	private List<TileEntityRecorder.Quad> recordItemInternal(net.minecraft.core.item.ItemStack stack) {
 		Minecraft mc = Minecraft.getMinecraft();
 		WorldClient world = mc.currentWorld;
 		mc.currentWorld = WorldEmpty.INSTANCE;
-		int frames = BlockEntityRecorder.frameDepth();
-		double[] offset = BlockEntityRecorder.tessellatorOffset();
+		int frames = TileEntityRecorder.frameDepth();
+		double[] offset = TileEntityRecorder.tessellatorOffset();
 		GLRenderer.pushFrame();
-		BlockEntityRecorder.start();
+		TileEntityRecorder.start();
 		try {
 			GLRenderer.modelM4f().identity();
 			GLRenderer.setColor4f(1, 1, 1, 1);
@@ -65,12 +65,12 @@ final class HeldItemLooks {
 			GLRenderer.setBlendFunc(net.minecraft.client.render.renderer.BlendFactor.SRC_ALPHA, net.minecraft.client.render.renderer.BlendFactor.ONE_MINUS_SRC_ALPHA);
 			net.minecraft.client.render.item.model.ItemModelDispatcher.getInstance().getDispatch(stack)
 					.render(GLRenderer.getTessellator(), null, stack, "thirdperson_righthand", true, 1, (byte) 0xFF, 1.0F, false);
-			return BlockEntityRecorder.stop();
+			return TileEntityRecorder.stop();
 		} finally {
-			if (BlockEntityRecorder.isActive()) BlockEntityRecorder.stop();
+			if (TileEntityRecorder.isActive()) TileEntityRecorder.stop();
 			GLRenderer.getTessellator().drawing = false;
-			BlockEntityRecorder.restoreFrames(frames);
-			BlockEntityRecorder.restoreTessellatorOffset(offset);
+			TileEntityRecorder.restoreFrames(frames);
+			TileEntityRecorder.restoreTessellatorOffset(offset);
 			mc.currentWorld = world;
 		}
 	}

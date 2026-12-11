@@ -22,17 +22,17 @@ final class SavedFieldExport {
 	private final PackExporter exporter;
 	/** Most whole-model combinations of a block's non-additive saved fields. */
 	static final int MAX_COMBINATIONS = 2048;
-	private final BlockEntityLooks blockEntityLooks;
+	private final TileEntityLooks tileEntityLooks;
 	private final TextLooks textLooks;
 	private final FlagLooks flagLooks;
 	private final HeldItemLooks heldItems;
 	private final List<String> warnings;
 	private final Map<String, BufferedImage> images;
 
-	SavedFieldExport(PackExporter exporter, BlockEntityLooks blockEntityLooks, TextLooks textLooks, FlagLooks flagLooks,
+	SavedFieldExport(PackExporter exporter, TileEntityLooks tileEntityLooks, TextLooks textLooks, FlagLooks flagLooks,
 					 HeldItemLooks heldItems) {
 		this.exporter = exporter;
-		this.blockEntityLooks = blockEntityLooks;
+		this.tileEntityLooks = tileEntityLooks;
 		this.textLooks = textLooks;
 		this.flagLooks = flagLooks;
 		this.heldItems = heldItems;
@@ -201,7 +201,7 @@ final class SavedFieldExport {
 		try {
 			com.mojang.nbt.tags.CompoundTag tag = new com.mojang.nbt.tags.CompoundTag();
 			for (SavedFields.Value v : values) if (v != null) v.save().accept(tag);
-			var te = BlockEntityLooks.newTileEntity(block, meta, new net.minecraft.core.world.pos.TilePos(at[0], at[1], at[2]), tag);
+			var te = TileEntityLooks.newTileEntity(block, meta, new net.minecraft.core.world.pos.TilePos(at[0], at[1], at[2]), tag);
 			body = exporter.blockModels.renderWith(block, model, meta, at, te);
 		} catch (Throwable t) {
 			return; // the base look stays
@@ -216,7 +216,7 @@ final class SavedFieldExport {
 	/** Records the block with these saved values; null (and the value left out of the rules) if that fails. */
 	private JsonArray recordValue(BlockExport export, Block<?> block, int meta, List<SavedFields.Value> values, String what) {
 		try {
-			return blockEntityLooks.recordWith(block, meta, values);
+			return tileEntityLooks.recordWith(block, meta, values);
 		} catch (Throwable t) {
 			for (int f = 0; f < values.size() && f < export.fields.size(); f++) {
 				if (values.get(f) != null) export.failedValues.add(export.fields.get(f).property() + "=" + values.get(f).text());
@@ -274,7 +274,7 @@ final class SavedFieldExport {
 	/**
 	 * Blocks with saved fields: a multipart blockstate (the base look by meta and changing fields, plus parts). Each
 	 * part is listed once: meta values that only differ in their rotation share it (the rotation is applied by meta,
-	 * {@code btaYRotation}), and a part that is the same for several looks (a sign picture on every colour of painted
+	 * {@code bta_y_rotation}), and a part that is the same for several looks (a sign picture on every colour of painted
 	 * sign) lists all their meta values. A painted sign post has 16 facings x 16 colours: 60 parts instead of 11,520.
 	 */
 	static JsonObject fieldBlockState(String modelBase, BlockExport export) {
@@ -346,7 +346,7 @@ final class SavedFieldExport {
 		if (!metasByRotation.isEmpty()) {
 			JsonObject rotation = new JsonObject();
 			metasByRotation.forEach((y, m) -> rotation.addProperty(Float.toString(y), join(m)));
-			blockState.add("btaYRotation", rotation);
+			blockState.add("bta_y_rotation", rotation);
 		}
 		blockState.add("multipart", multipart);
 		return blockState;
@@ -370,7 +370,7 @@ final class SavedFieldExport {
 	}
 
 	/** {@code btaBlockEntities.json} entries: which saved fields the map reads, and the values the export recorded. */
-	private final JsonObject blockEntityRules = new JsonObject();
+	private final JsonObject tileEntityRules = new JsonObject();
 
 	/** The stone block's look in the hand frame, to find hand transforms. */
 	private JsonArray probeQuads;
@@ -412,7 +412,7 @@ final class SavedFieldExport {
 			export.fieldWork.add(() -> {
 				com.mojang.nbt.tags.CompoundTag tag = new com.mojang.nbt.tags.CompoundTag();
 				tag.putString(text.lines()[line], "A");
-				List<BlockEntityRecorder.Quad> glyphs = textLooks.recordText(block, meta, tag);
+				List<TileEntityRecorder.Quad> glyphs = textLooks.recordText(block, meta, tag);
 				JsonArray a = textLooks.fontChar('A');
 				if (glyphs.size() != 1 || a == null || a.size() < 10) {
 					warnings.add(block.namespaceId() + ": text line " + (line + 1) + " not found (" + glyphs.size() + " glyphs)");
@@ -441,7 +441,7 @@ final class SavedFieldExport {
 				tag.putString(text.lines()[0], "A");
 				tag.putInt(text.colorKey(), color);
 				tag.putBoolean(text.glowKey(), glow);
-				List<BlockEntityRecorder.Quad> glyphs = textLooks.recordText(block, meta, tag);
+				List<TileEntityRecorder.Quad> glyphs = textLooks.recordText(block, meta, tag);
 				String hex = glyphs.isEmpty() ? "#000000" : String.format("#%06x", glyphs.get(0).argb() & 0xFFFFFF);
 				(glow ? export.glowColors : export.textColors)[color] = hex;
 			});
@@ -576,7 +576,7 @@ final class SavedFieldExport {
 		if (!attachments.isEmpty()) attachmentRules.computeIfAbsent(key, k -> new JsonArray()).addAll(attachments);
 	}
 
-	void addBlockEntityRule(String key, BlockExport export) {
+	void addTileEntityRule(String key, BlockExport export) {
 		JsonArray fields = new JsonArray();
 		for (SavedFields.Field f : export.fields) {
 			JsonObject field = new JsonObject();
@@ -592,7 +592,7 @@ final class SavedFieldExport {
 		}
 		JsonObject rule = new JsonObject();
 		rule.add("fields", fields);
-		blockEntityRules.add(key, rule);
+		tileEntityRules.add(key, rule);
 	}
 
 	/**
@@ -601,12 +601,12 @@ final class SavedFieldExport {
 	 */
 	void writeRules(Map<String, String> texts, JsonObject itemModels) {
 		for (Map.Entry<String, JsonArray> e : attachmentRules.entrySet()) {
-			JsonObject rule = blockEntityRules.has(e.getKey()) ? blockEntityRules.getAsJsonObject(e.getKey()) : new JsonObject();
+			JsonObject rule = tileEntityRules.has(e.getKey()) ? tileEntityRules.getAsJsonObject(e.getKey()) : new JsonObject();
 			for (var a : e.getValue()) if (!a.getAsJsonObject().has("type")) a.getAsJsonObject().add("models", itemModels);
 			rule.add("attachments", e.getValue());
-			blockEntityRules.add(e.getKey(), rule);
+			tileEntityRules.add(e.getKey(), rule);
 		}
-		if (blockEntityRules.size() > 0) texts.put("assets/minecraft/btaBlockEntities.json", PackExporter.GSON.toJson(blockEntityRules));
+		if (tileEntityRules.size() > 0) texts.put("assets/minecraft/btaBlockEntities.json", PackExporter.GSON.toJson(tileEntityRules));
 		if (fontChars.size() > 0) {
 			JsonObject font = new JsonObject();
 			JsonArray pages = new JsonArray();

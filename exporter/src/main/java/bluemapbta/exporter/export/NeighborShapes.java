@@ -12,25 +12,25 @@ import net.minecraft.core.world.pos.TilePos;
 import java.util.*;
 
 /**
- * Blocks whose look depends on their neighbours (fences, redstone wire, snowy grass, connected glass, ...). BTA keeps
- * no connection state in the world: its models ask the world about the neighbours while drawing. So, generically:
+ * Blocks whose look depends on their neighbors (fences, redstone wire, snowy grass, connected glass, ...). BTA keeps
+ * no connection state in the world: its models ask the world about the neighbors while drawing. So, generically:
  * <ol>
- * <li>Find the neighbour positions a block's model reads. Reads made to light the block or to hide faces against
- * a neighbour don't count: BlueMap does both itself.</li>
+ * <li>Find the neighbor positions a block's model reads. Reads made to light the block or to hide faces against
+ * a neighbor don't count: BlueMap does both itself.</li>
  * <li>At each of those positions, try every block state and sort them into groups by the picture they produce
- * (faces on the block's side towards that neighbour are ignored: whether they're hidden is BlueMap's culling).
+ * (faces on the block's side towards that neighbor are ignored: whether they're hidden is BlueMap's culling).
  * The group of an empty position is group 0. Positions where everything looks the same are dropped.</li>
- * <li>Render every combination of groups; the table in {@code btaNeighbours.json} gives the model of each, and
- * lets the map renderer find the groups of the real neighbours. Large tables are then compacted exactly
- * ({@link NeighbourTable#factor}).</li>
+ * <li>Render every combination of groups; the table in {@code btaNeighbors.json} gives the model of each, and
+ * lets the map renderer find the groups of the real neighbors. Large tables are then compacted exactly
+ * ({@link NeighborTable#factor}).</li>
  * </ol>
  * BTA's own redstone wire, which is in every pack, takes a shortcut instead of rendering its 1.7 million combinations:
  * see {@link Dependent#wireSides}. Mod blocks always get every combination rendered, as nothing can be assumed about them.
  * Runs after all blocks are exported (the candidates' looks must be known), in small steps on the main thread.
  */
-final class NeighbourShapes {
+final class NeighborShapes {
 
-	/** Lighting, ambient occlusion and face hiding: BTA reads the neighbours for these, BlueMap does them itself. */
+	/** Lighting, ambient occlusion and face hiding: BTA reads the neighbors for these, BlueMap does them itself. */
 	private static final Set<String> IGNORED_METHODS = Set.of(
 			"shouldSideBeRendered", "cullSide", "getBlockBrightness", "getBrightness", "getLightIndex",
 			"getAmbientOcclusionStrength", "getLightBrightness");
@@ -40,7 +40,7 @@ final class NeighbourShapes {
 	private record Candidate(Block<?> block, int meta) {}
 
 	private final PackExporter exporter;
-	/** Most neighbour combinations rendered for one block (redstone wire: about 1.7 million). */
+	/** Most neighbor combinations rendered for one block (redstone wire: about 1.7 million). */
 	static final long MAX_COMBINATIONS = 4_000_000;
 	/** Per block: model class (alone, by model index) per meta; null if BTA draws it elsewhere (fluids, tile entities). */
 	private final Map<Block<?>, int[]> metaClasses = new HashMap<>();
@@ -53,7 +53,7 @@ final class NeighbourShapes {
 	private long startNanos;
 	private int variantCount;
 
-	NeighbourShapes(PackExporter exporter) {
+	NeighborShapes(PackExporter exporter) {
 		this.exporter = exporter;
 	}
 
@@ -61,17 +61,17 @@ final class NeighbourShapes {
 		metaClasses.put(block, modelIndexByMeta == null ? null : modelIndexByMeta.clone());
 	}
 
-	/** The neighbour table for {@code btaNeighbours.json}. */
+	/** The neighbor table for {@code btaNeighbors.json}. */
 	JsonObject table() {
 		return table;
 	}
 
 	/**
-	 * Checks whether the block's look depends on its neighbours; if so, it is kept for the second pass (which writes
+	 * Checks whether the block's look depends on its neighbors; if so, it is kept for the second pass (which writes
 	 * its blockstate) and true is returned.
 	 */
 	boolean addIfDependent(Block<?> block, BlockModel<?> model, PackExporter.BlockExport export) {
-		if (isBtaNeighbourIndependent(block, model)) return false;
+		if (isBtaNeighborIndependent(block, model)) return false;
 		int[] reps = representativeMetas(export.modelIndexByMeta);
 		Set<List<Integer>> positions = new TreeSet<>(Comparator.comparing(Object::toString));
 		FakeWorld world = exporter.blockModels.world;
@@ -100,12 +100,12 @@ final class NeighbourShapes {
 	}
 
 	/**
-	 * BTA's own blocks whose model reads neighbours but whose look never depends on them, so the (slow) search is
+	 * BTA's own blocks whose model reads neighbors but whose look never depends on them, so the (slow) search is
 	 * skipped: the ruby glass conduit picks its model from its meta alone ({@code BlockModelConduit.resolveState}); its
 	 * reads come from the shared static-model drawing. It has 254 looks, so the search took about a minute of export
 	 * work to find no position that matters (BTA 8.0.1). Exact BTA classes only: mod blocks always get the search.
 	 */
-	private static boolean isBtaNeighbourIndependent(Block<?> block, BlockModel<?> model) {
+	private static boolean isBtaNeighborIndependent(Block<?> block, BlockModel<?> model) {
 		return model.getClass() == net.minecraft.client.render.block.model.BlockModelConduit.class
 				&& "minecraft".equals(block.namespaceId().namespace());
 	}
@@ -138,7 +138,7 @@ final class NeighbourShapes {
 			if (current == dependents.size()) {
 				String slowest = dependents.stream().sorted(Comparator.comparingLong((Dependent d) -> -d.nanos)).limit(5)
 						.map(d -> d.export.id + " " + d.nanos / 1_000_000 + " ms").collect(java.util.stream.Collectors.joining(", "));
-				BlueMapClient.LOGGER.info("BlueMap for BTA: {} blocks depend on their neighbours ({} variants, {} ms; most work: {})",
+				BlueMapClient.LOGGER.info("BlueMap for BTA: {} blocks depend on their neighbors ({} variants, {} ms; most work: {})",
 						dependents.size(), variantCount, (System.nanoTime() - startNanos) / 1_000_000, slowest);
 			}
 		}
@@ -200,8 +200,8 @@ final class NeighbourShapes {
 		// BTA's wire: rendered combinations by (rep << 32 | combination), and those the refinement still needs
 		Map<Long, Integer> rendered;
 		Set<Long> missing;
-		java.util.concurrent.CompletableFuture<NeighbourTable.Factored> factoring;
-		NeighbourTable.Factored factored;
+		java.util.concurrent.CompletableFuture<NeighborTable.Factored> factoring;
+		NeighborTable.Factored factored;
 
 		Dependent(Block<?> block, BlockModel<?> model, PackExporter.BlockExport export, List<List<Integer>> positions, int[] reps) {
 			this.block = block;
@@ -236,8 +236,8 @@ final class NeighbourShapes {
 					missing = new LinkedHashSet<>();
 				} else if ((long) combinations * reps.length > MAX_COMBINATIONS) {
 					// each combination is rendered once: past the limit the export would take very long, so the block
-					// is drawn alone (without its neighbours' influence) on the map
-					String warning = block.namespaceId() + ": " + ((long) combinations * reps.length) + " neighbour combinations"
+					// is drawn alone (without its neighbors' influence) on the map
+					String warning = block.namespaceId() + ": " + ((long) combinations * reps.length) + " neighbor combinations"
 							+ " (over " + MAX_COMBINATIONS + "); drawn without its connections";
 					if (!exporter.warnings.contains(warning)) exporter.warnings.add(warning);
 					exporter.finishBlock(block, export, null);
@@ -253,7 +253,7 @@ final class NeighbourShapes {
 				// pure computation on the finished table, off the main thread (redstone-wire-sized tables take seconds)
 				int[] table = modelTable, counts = groupCounts;
 				int count = reps.length;
-				factoring = java.util.concurrent.CompletableFuture.supplyAsync(() -> NeighbourTable.factor(table, count, counts));
+				factoring = java.util.concurrent.CompletableFuture.supplyAsync(() -> NeighborTable.factor(table, count, counts));
 				return false;
 			}
 			if (!factoring.isDone()) return false;
@@ -267,11 +267,11 @@ final class NeighbourShapes {
 		}
 
 		/**
-		 * BTA's redstone wire depends on its neighbours side by side: per side (below, level and above it) it is only
+		 * BTA's redstone wire depends on its neighbors side by side: per side (below, level and above it) it is only
 		 * not connected, flat or climbing, so the model is a function of those four states (and its power). The
-		 * classes are found by {@link NeighbourTable#refine} from about 1,700 renders per power level instead of
+		 * classes are found by {@link NeighborTable#refine} from about 1,700 renders per power level instead of
 		 * 104,976; checked against the fully rendered table of BTA 8.0.1 (all 1.7 million combinations match). The
-		 * grouping still renders every power level: an unpowered wire reacts to powered and unpowered neighbours
+		 * grouping still renders every power level: an unpowered wire reacts to powered and unpowered neighbors
 		 * differently from a powered one.
 		 * The clusters (indices into {@code kept}) by side, or null if the positions aren't the expected ones (then
 		 * every combination is rendered).
@@ -296,7 +296,7 @@ final class NeighbourShapes {
 				rendered.put(key, renderCombination((int) (key >>> 32), (int) key));
 				return false;
 			}
-			NeighbourTable.Factored result = NeighbourTable.refine(reps.length, groupCounts, wireSides(),
+			NeighborTable.Factored result = NeighborTable.refine(reps.length, groupCounts, wireSides(),
 					(r, c) -> rendered.getOrDefault((long) r << 32 | c, -1), missing);
 			if (result == null) return false;
 			factored = result;
@@ -328,7 +328,7 @@ final class NeighbourShapes {
 			partRep = 0;
 			partFailed = false;
 			if (c == null) {
-				signatures.put(signature, 0); // empty neighbour: group 0
+				signatures.put(signature, 0); // empty neighbor: group 0
 				candidate = 0;
 				return;
 			}
@@ -351,7 +351,7 @@ final class NeighbourShapes {
 
 		/**
 		 * Prefer the block itself, then blocks that don't hide whole faces as a group's stand-in: when its
-		 * combination is rendered, its neighbours are these stand-ins.
+		 * combination is rendered, its neighbors are these stand-ins.
 		 */
 		private boolean better(Candidate c, Candidate current) {
 			if (current.block == block) return false;
@@ -504,7 +504,7 @@ final class NeighbourShapes {
 		}
 
 		private void finish() {
-			// one variant per model the combinations use (m=<model index>); the rule in btaNeighbours.json maps each
+			// one variant per model the combinations use (m=<model index>); the rule in btaNeighbors.json maps each
 			// combination to its model through a table, so the blockstate stays small however many combinations
 			// there are (redstone wire: over a million)
 			JsonObject variants = new JsonObject();

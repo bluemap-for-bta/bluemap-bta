@@ -11,9 +11,9 @@ import net.minecraft.core.block.Block;
  */
 final class FlagLooks {
 
-	private final BlockEntityLooks looks;
+	private final TileEntityLooks looks;
 
-	FlagLooks(BlockEntityLooks looks) {
+	FlagLooks(TileEntityLooks looks) {
 		this.looks = looks;
 	}
 
@@ -37,14 +37,14 @@ final class FlagLooks {
 	 */
 	JsonArray pixelSurfaces(Block<?> block, int meta, CompoundTag saved) {
 		JsonArray out = new JsonArray();
-		for (BlockEntityRecorder.Quad q : looks.record(block, meta, saved)) {
+		for (TileEntityRecorder.Quad q : looks.record(block, meta, saved)) {
 			if (!q.texture().startsWith("gl:")) continue;
 			JsonArray corners = new JsonArray();
 			for (int c = 0; c < 4; c++) {
 				JsonArray v = new JsonArray();
-				for (int k = 0; k < 3; k++) v.add(BlockEntityLooks.round(q.xyz()[c * 3 + k]));
-				v.add(BlockEntityLooks.round(q.uv()[c * 2]));
-				v.add(BlockEntityLooks.round(q.uv()[c * 2 + 1]));
+				for (int k = 0; k < 3; k++) v.add(TileEntityLooks.round(q.xyz()[c * 3 + k]));
+				v.add(TileEntityLooks.round(q.uv()[c * 2]));
+				v.add(TileEntityLooks.round(q.uv()[c * 2 + 1]));
 				corners.add(v);
 			}
 			JsonObject surface = new JsonObject();
@@ -65,7 +65,7 @@ final class FlagLooks {
 			int rgb = 0;
 			for (int shift = 16; shift >= 0; shift -= 8) {
 				double c = (argb >> shift & 0xFF) / 255.0;
-				rgb |= BlockEntityLooks.channel(c * (2 - c)) << shift;
+				rgb |= TileEntityLooks.channel(c * (2 - c)) << shift;
 			}
 			out.add(String.format("#%06x", rgb));
 		}

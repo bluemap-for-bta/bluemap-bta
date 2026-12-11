@@ -98,7 +98,7 @@ public final class FakeWorld implements WorldSource {
 		if (e == null || e.block.entitySupplier == null) return null;
 		return tileEntities.computeIfAbsent(key(pos.x(), pos.y(), pos.z()), k -> {
 			try {
-				return BlockEntityLooks.newTileEntity(e.block, e.meta, new TilePos(pos.x(), pos.y(), pos.z()), null);
+				return TileEntityLooks.newTileEntity(e.block, e.meta, new TilePos(pos.x(), pos.y(), pos.z()), null);
 			} catch (Throwable t) {
 				return null;
 			}

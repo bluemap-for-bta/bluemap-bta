@@ -1,6 +1,6 @@
 package bluemapbta.exporter.mixin;
 
-import bluemapbta.exporter.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.TileEntityRecorder;
 import net.minecraft.client.render.texture.Texture;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -13,7 +13,7 @@ public abstract class TextureMixin {
 
 	@Inject(method = "bind", at = @At("HEAD"))
 	private void bluemapbta$bound(CallbackInfoReturnable<Boolean> cir) {
-		BlockEntityRecorder.bound((Texture) (Object) this);
+		TileEntityRecorder.bound((Texture) (Object) this);
 	}
 
 }

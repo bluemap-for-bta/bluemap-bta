@@ -1,6 +1,6 @@
 package bluemapbta.exporter.mixin;
 
-import bluemapbta.exporter.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.TileEntityRecorder;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.entity.TileEntity;
 import net.minecraft.core.world.World;
@@ -20,18 +20,18 @@ public abstract class WorldMixin {
 
 	@Inject(method = "getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;", at = @At("HEAD"), cancellable = true)
 	private void bluemapbta$recordedBlock(TilePosc pos, CallbackInfoReturnable<Block<?>> cir) {
-		Block<?> block = BlockEntityRecorder.recordedBlockAt(this, pos);
+		Block<?> block = TileEntityRecorder.recordedBlockAt(this, pos);
 		if (block != null) cir.setReturnValue(block);
 	}
 
 	@Inject(method = "getBlockData(Lnet/minecraft/core/world/pos/TilePosc;)I", at = @At("HEAD"), cancellable = true)
 	private void bluemapbta$recordedMeta(TilePosc pos, CallbackInfoReturnable<Integer> cir) {
-		if (BlockEntityRecorder.recordedBlockAt(this, pos) != null) cir.setReturnValue(BlockEntityRecorder.recordedMeta());
+		if (TileEntityRecorder.recordedBlockAt(this, pos) != null) cir.setReturnValue(TileEntityRecorder.recordedMeta());
 	}
 
 	@Inject(method = "getTileEntity(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/entity/TileEntity;", at = @At("HEAD"), cancellable = true)
 	private void bluemapbta$recordedTileEntity(TilePosc pos, CallbackInfoReturnable<TileEntity> cir) {
-		if (BlockEntityRecorder.recordedBlockAt(this, pos) != null) cir.setReturnValue(BlockEntityRecorder.recordedTileEntity());
+		if (TileEntityRecorder.recordedBlockAt(this, pos) != null) cir.setReturnValue(TileEntityRecorder.recordedTileEntity());
 	}
 
 }

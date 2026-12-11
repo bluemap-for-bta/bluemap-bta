@@ -45,7 +45,7 @@ public final class RegistryExport {
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	/** Bump when the JSON layout changes incompatibly. */
-	public static final int FORMAT_VERSION = 1;
+	public static final int FORMAT_VERSION = 2;
 
 	/** Block metadata is stored in one byte per block. */
 	private static final int META_VALUES = 256;
@@ -198,8 +198,8 @@ public final class RegistryExport {
 		entry.addProperty("maxY", type.getMaxY(world));
 		entry.addProperty("heightBlocks", world.getHeightBlocks());
 		entry.addProperty("oceanY", type.getOceanY());
-		entry.addProperty("hasCeiling", type.hasCeiling());
-		entry.addProperty("hasFloor", type.hasFloor());
+		entry.addProperty("ceiling", type.hasCeiling());
+		entry.addProperty("floor", type.hasFloor());
 		return entry;
 	}
 

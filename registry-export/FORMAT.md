@@ -1,4 +1,4 @@
-# `bta-registry.json` format (version 1)
+# `bta-registry.json` format (version 2)
 
 Written by the `registry-export` module to `config/bluemap-bta/bta-registry.json` each time the server finishes starting, after all dimension worlds have loaded. The file is replaced atomically.
 
@@ -6,7 +6,7 @@ Written by the `registry-export` module to `config/bluemap-bta/bta-registry.json
 
 ```jsonc
 {
-  "format": 1,                       // bumped on incompatible changes
+  "format": 2,                       // bumped on incompatible changes
   "game": {
     "version": "8.0.1",              // net.minecraft.core.Global.VERSION
     "saveVersion": 19135,
@@ -43,7 +43,7 @@ Written by the `registry-export` module to `config/bluemap-bta/bta-registry.json
       "world": {                     // present when the dimension's world is loaded: values for THIS world
         "worldType": "minecraft:overworld.extended",
         "minY": 0, "maxY": 255, "heightBlocks": 256,
-        "oceanY": 128, "hasCeiling": false, "hasFloor": true
+        "oceanY": 128, "ceiling": false, "floor": true
       }
     }
   ]

@@ -28,7 +28,7 @@ import java.util.*;
 
 /**
  * The look of blocks drawn by a tile entity renderer (signs, flags, statues, ...): BTA's own renderer draws a fake
- * tile entity for the block and meta while {@link BlockEntityRecorder} records it (layer 1 of the block entity
+ * tile entity for the block and meta while {@link TileEntityRecorder} records it (layer 1 of the tile entity
  * design: the default look, no saved data). Works for any renderer that draws through BTA's entity models, shader
  * tessellator or font, so mod tile entities are covered too. Textures are copied into the pack under
  * {@code bluemap-bta:block/te/...} (BlueMap's block atlas only loads textures from {@code block/}).
@@ -36,7 +36,7 @@ import java.util.*;
  * declarations, text, flag pixels and held items built on it are in {@link SavedFields}, {@link TextLooks},
  * {@link FlagLooks} and {@link HeldItemLooks}. Main thread only.
  */
-final class BlockEntityLooks {
+final class TileEntityLooks {
 
 	private final Map<String, BufferedImage> images;
 	private final List<String> warnings;
@@ -47,7 +47,7 @@ final class BlockEntityLooks {
 	 * @param images   pack images by zip path; recorded textures are added here
 	 * @param warnings export warnings
 	 */
-	BlockEntityLooks(Map<String, BufferedImage> images, List<String> warnings) {
+	TileEntityLooks(Map<String, BufferedImage> images, List<String> warnings) {
 		this.images = images;
 		this.warnings = warnings;
 	}
@@ -115,15 +115,15 @@ final class BlockEntityLooks {
 	}
 
 	/** Records BTA's renderer drawing the block's tile entity ({@code saved}: its saved data, or null for none). */
-	List<BlockEntityRecorder.Quad> record(Block<?> block, int meta, CompoundTag saved) {
+	List<TileEntityRecorder.Quad> record(Block<?> block, int meta, CompoundTag saved) {
 		Minecraft mc = Minecraft.getMinecraft();
 		TileEntity te = newTileEntity(block, meta, new TilePos(0, 0, 0), saved);
 		WorldClient world = mc.currentWorld;
 		mc.currentWorld = WorldEmpty.INSTANCE; // some renderers (flags, statues) read it directly
-		int frames = BlockEntityRecorder.frameDepth();
-		double[] offset = BlockEntityRecorder.tessellatorOffset();
+		int frames = TileEntityRecorder.frameDepth();
+		double[] offset = TileEntityRecorder.tessellatorOffset();
 		GLRenderer.pushFrame();
-		BlockEntityRecorder.start();
+		TileEntityRecorder.start();
 		try {
 			GLRenderer.modelM4f().identity();
 			GLRenderer.setColor4f(1, 1, 1, 1);
@@ -131,15 +131,15 @@ final class BlockEntityLooks {
 			GLRenderer.disableState(State.BLEND);
 			// renderers that turn blending on without choosing a mode get plain transparency, not whatever was set last
 			GLRenderer.setBlendFunc(net.minecraft.client.render.renderer.BlendFactor.SRC_ALPHA, net.minecraft.client.render.renderer.BlendFactor.ONE_MINUS_SRC_ALPHA);
-			BlockEntityRecorder.setRecorded(te, block, meta);
+			TileEntityRecorder.setRecorded(te, block, meta);
 			TileEntityRenderDispatcher.instance.renderTileEntity(GLRenderer.getTessellator(), te, 0, 0, 0, 0f);
-			return BlockEntityRecorder.stop();
+			return TileEntityRecorder.stop();
 		} finally {
-			if (BlockEntityRecorder.isActive()) BlockEntityRecorder.stop();
-			BlockEntityRecorder.setRecorded(null, null, 0);
+			if (TileEntityRecorder.isActive()) TileEntityRecorder.stop();
+			TileEntityRecorder.setRecorded(null, null, 0);
 			GLRenderer.getTessellator().drawing = false;
-			BlockEntityRecorder.restoreFrames(frames);
-			BlockEntityRecorder.restoreTessellatorOffset(offset);
+			TileEntityRecorder.restoreFrames(frames);
+			TileEntityRecorder.restoreTessellatorOffset(offset);
 			mc.currentWorld = world;
 		}
 	}
@@ -150,9 +150,9 @@ final class BlockEntityLooks {
 	 * {@link #multiplied}); quads with other blend modes BlueMap doesn't have (flag patterns) and text are left out
 	 * (layer 3).
 	 */
-	JsonArray toModelQuads(String key, List<BlockEntityRecorder.Quad> quads) {
+	JsonArray toModelQuads(String key, List<TileEntityRecorder.Quad> quads) {
 		JsonArray out = new JsonArray();
-		for (BlockEntityRecorder.Quad q : quads) {
+		for (TileEntityRecorder.Quad q : quads) {
 			if ("other".equals(q.blend()) || q.source().equals("font")) continue;
 			String texture = textureKey(q);
 			if (texture != null && "multiply".equals(q.blend())) texture = multiplied(texture);
@@ -197,7 +197,7 @@ final class BlockEntityLooks {
 				for (int i = first; i < out.size(); i++) {
 					JsonArray offset = new JsonArray();
 					for (int c : cell) offset.add(c);
-					out.get(i).getAsJsonObject().add("hideIfOccupied", offset);
+					out.get(i).getAsJsonObject().add("hide_if_occupied", offset);
 				}
 			}
 		}
@@ -219,9 +219,9 @@ final class BlockEntityLooks {
 	}
 
 	/** A hash of everything {@link #toModelQuads} reads from a recording, to convert identical recordings once. */
-	static long recordingHash(List<BlockEntityRecorder.Quad> quads) {
+	static long recordingHash(List<TileEntityRecorder.Quad> quads) {
 		long h = 1125899906842597L;
-		for (BlockEntityRecorder.Quad q : quads) {
+		for (TileEntityRecorder.Quad q : quads) {
 			h = 31 * h + q.texture().hashCode();
 			h = 31 * h + q.glTexture();
 			for (float f : q.xyz()) h = 31 * h + Float.floatToIntBits(f);
@@ -378,7 +378,7 @@ final class BlockEntityLooks {
 	}
 
 	/** Atlas textures: the UVs relative to the icon the quad samples (0-1), and the icon is exported on its own. */
-	private float[] atlasToIcon(BlockEntityRecorder.Quad q) {
+	private float[] atlasToIcon(TileEntityRecorder.Quad q) {
 		IconCoordinate icon = atlasIcon(q);
 		if (icon == null) return null;
 		float[] uv = new float[8];
@@ -389,7 +389,7 @@ final class BlockEntityLooks {
 		return uv;
 	}
 
-	private static IconCoordinate atlasIcon(BlockEntityRecorder.Quad q) {
+	private static IconCoordinate atlasIcon(TileEntityRecorder.Quad q) {
 		AtlasStitcher atlas = TextureRegistry.stitcherMap.get(q.texture().substring("atlas:".length()));
 		if (atlas == null) return null;
 		double u = 0, v = 0;
@@ -404,7 +404,7 @@ final class BlockEntityLooks {
 	}
 
 	/** The pack texture for a recorded one; copies its pixels into the pack the first time. */
-	private String textureKey(BlockEntityRecorder.Quad q) {
+	private String textureKey(TileEntityRecorder.Quad q) {
 		String name = q.texture();
 		boolean atlas = name.startsWith("atlas:");
 		IconCoordinate icon = atlas ? atlasIcon(q) : null;
@@ -437,7 +437,7 @@ final class BlockEntityLooks {
 	 * For an atlas quad BTA tints: if the atlas' mask layer marks only part of the icon, a texture of just those
 	 * pixels (the overlay to colour) and its key; null if all or none of it is marked (then the whole quad is coloured).
 	 */
-	private String maskOverlay(BlockEntityRecorder.Quad q, String texture) {
+	private String maskOverlay(TileEntityRecorder.Quad q, String texture) {
 		String key = texture + "_overlay";
 		if (textureKeys.containsValue(key)) return key;
 		if (textureKeys.containsKey("none:" + key)) return null;

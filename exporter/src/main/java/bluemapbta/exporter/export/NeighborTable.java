@@ -3,24 +3,24 @@ package bluemapbta.exporter.export;
 import java.util.*;
 
 /**
- * Compacts a neighbour block's model table: the positions are split into clusters, and each cluster's groups are
+ * Compacts a neighbor block's model table: the positions are split into clusters, and each cluster's groups are
  * replaced by a class, so that the model only depends on the classes. Redstone wire, for example, reads 12 positions,
  * but they form four sides (below, level and above), each of which is only "not connected", "flat" or "climbing":
  * 81 combinations instead of 104,976. Pure computation on the finished table (no game state), so it can run off the
  * main thread.
  * <p>
  * The table is indexed {@code rep * combinations + combination}, the combination being the groups in mixed radix
- * (first position least significant), as in {@code btaNeighbours.json}. A cluster's assignment is the groups of its
+ * (first position least significant), as in {@code btaNeighbors.json}. A cluster's assignment is the groups of its
  * positions in mixed radix the same way; the compact table is indexed {@code rep * product(classCounts) + classes in
  * mixed radix} (first cluster least significant).
  */
-final class NeighbourTable {
+final class NeighborTable {
 
-	private NeighbourTable() {}
+	private NeighborTable() {}
 
 	/**
 	 * Clusters (indices into the positions), the class of each of their assignments by rep ({@code classOf[rep][cluster]
-	 * [assignment]}: the wire's unpowered look tells powered and unpowered neighbours apart, its powered looks don't),
+	 * [assignment]}: the wire's unpowered look tells powered and unpowered neighbors apart, its powered looks don't),
 	 * the most classes a cluster has in any rep, and the compact table (entries a rep can't reach repeat its first).
 	 */
 	record Factored(int[][] clusters, int[][][] classOf, int[] classCounts, int[] table) {}

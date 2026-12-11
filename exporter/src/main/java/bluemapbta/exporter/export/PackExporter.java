@@ -47,7 +47,7 @@ import java.util.zip.ZipOutputStream;
  * <p>
  * This class runs the export (per block and meta value, then the queued work) and writes the pack; the parts are in
  * {@link BlockModels} (models, tints, ambient occlusion, textures), {@link SavedFieldExport} (saved tile entity data,
- * text, font), {@link ItemLookExport} (held item looks), {@link NeighbourShapes} and {@link ExportFingerprint}.
+ * text, font), {@link ItemLookExport} (held item looks), {@link NeighborShapes} and {@link ExportFingerprint}.
  */
 public final class PackExporter {
 
@@ -55,7 +55,7 @@ public final class PackExporter {
 	 * Bump to force a re-export after changing what the exporter writes. Must match the fork's
 	 * {@code BtaResourcePacks.PACK_FORMAT}: the server only uses packs of exactly this format.
 	 */
-	static final int FORMAT = 45;
+	static final int FORMAT = 46;
 	/** Suffix of a block's id for its look in retro worlds (see {@link ExportLook}): {@code block/door_dungeon_bronze.retro}. */
 	static final String RETRO_SUFFIX = ".retro";
 	/** Pack file names: {@code bluemap-bta-resources-<first 16 hex digits of the content hash>.zip}. */
@@ -83,7 +83,7 @@ public final class PackExporter {
 	final List<Block<?>> blocks;
 	private int blockIndex = 0;
 	private int meta = 0;
-	/** The retro pass (after the neighbour shapes): blocks that asked whether the world is retro, drawn again. */
+	/** The retro pass (after the neighbor shapes): blocks that asked whether the world is retro, drawn again. */
 	private List<Block<?>> retroBlocks;
 	private int retroIndex;
 	private boolean retroPass;
@@ -102,13 +102,13 @@ public final class PackExporter {
 	private Deque<Runnable> copyWork;
 	private int copyWorkTotal;
 	final Map<String, BufferedImage> images = new LinkedHashMap<>();
-	private final NeighbourShapes shapes = new NeighbourShapes(this);
+	private final NeighborShapes shapes = new NeighborShapes(this);
 	final BlockModels blockModels = new BlockModels(warnings, images);
-	private final BlockEntityLooks blockEntityLooks = new BlockEntityLooks(images, warnings);
-	private final TextLooks textLooks = new TextLooks(blockEntityLooks, images);
-	private final FlagLooks flagLooks = new FlagLooks(blockEntityLooks);
-	private final HeldItemLooks heldItems = new HeldItemLooks(blockEntityLooks);
-	private final SavedFieldExport savedFields = new SavedFieldExport(this, blockEntityLooks, textLooks, flagLooks, heldItems);
+	private final TileEntityLooks tileEntityLooks = new TileEntityLooks(images, warnings);
+	private final TextLooks textLooks = new TextLooks(tileEntityLooks, images);
+	private final FlagLooks flagLooks = new FlagLooks(tileEntityLooks);
+	private final HeldItemLooks heldItems = new HeldItemLooks(tileEntityLooks);
+	private final SavedFieldExport savedFields = new SavedFieldExport(this, tileEntityLooks, textLooks, flagLooks, heldItems);
 	private final ItemLookExport itemLooks = new ItemLookExport(heldItems, savedFields);
 
 	/** The export in progress (from its start until its pack is written, it failed or it was abandoned), or null. */
@@ -126,7 +126,7 @@ public final class PackExporter {
 		this.fingerprint = fingerprint;
 		this.blocks = new ArrayList<>(Blocks.blockMap.values());
 		this.blocks.sort(Comparator.comparingInt(Block::id));
-		BlockEntityRecorder.fallbackColors = BlockEntityLooks::marker;
+		TileEntityRecorder.fallbackColors = TileEntityLooks::marker;
 	}
 
 	/** Starts an export unless the existing pack is up to date; returns the running export, or null. */
@@ -184,7 +184,7 @@ public final class PackExporter {
 	private final Map<String, long[]> blockNanos = new HashMap<>();
 	/** Per block: meta values its model couldn't draw (given meta 0's look). */
 	private final Map<String, Integer> undrawableMetas = new TreeMap<>();
-	private static final String[] PHASES = {"blocks", "saved block entity data", "font", "item looks", "neighbour shapes", "texture copies"};
+	private static final String[] PHASES = {"blocks", "saved tile entity data", "font", "item looks", "neighbor shapes", "texture copies"};
 	private int steps;
 
 	public boolean step(long budgetNanos) {
@@ -212,7 +212,7 @@ public final class PackExporter {
 		if (blockIndex < blocks.size()) return current != null && !current.fieldWork.isEmpty() ? 1 : 0;
 		if (savedFields.fontWork != null && !savedFields.fontWork.isEmpty()) return 2;
 		if (itemLooks.work != null && !itemLooks.work.isEmpty()) return 3;
-		if (copyWork == null) return 4; // neighbour shapes run until the texture copies are set up
+		if (copyWork == null) return 4; // neighbor shapes run until the texture copies are set up
 		return 5;
 	}
 
@@ -258,10 +258,10 @@ public final class PackExporter {
 				}
 				return false;
 			}
-			// second pass: blocks whose look depends on their neighbours (all blocks' models must be known)
+			// second pass: blocks whose look depends on their neighbors (all blocks' models must be known)
 			if (shapes.step()) return false;
 			// retro pass: blocks whose model asked whether the world is retro (in any of the passes so far), drawn
-			// again as in a retro world, under their id + ".retro"; then their neighbour shapes
+			// again as in a retro world, under their id + ".retro"; then their neighbor shapes
 			if (retroBlocks == null) {
 				retroBlocks = new ArrayList<>(ExportLook.askedRetro);
 				retroBlocks.removeIf(b -> !exportedKeys.contains(b.namespaceId().toString()) || models.getDispatch(b) instanceof BlockModelFluid);
@@ -373,13 +373,13 @@ public final class PackExporter {
 		try {
 			if (current == null) {
 				current = new BlockExport(colors.getDispatch(block), exportId, retroPass);
-				current.hasBlockEntity = BlockEntityLooks.hasRenderer(block);
-				if (current.hasBlockEntity) current.fields = SavedFields.fields(block);
-				if (current.hasBlockEntity) current.attachments = HeldItemLooks.attachments(block);
+				current.hasTileEntity = TileEntityLooks.hasRenderer(block);
+				if (current.hasTileEntity) current.fields = SavedFields.fields(block);
+				if (current.hasTileEntity) current.attachments = HeldItemLooks.attachments(block);
 				if (!current.attachments.isEmpty()) itemLooks.queueItemLooks();
-				if (current.hasBlockEntity) current.text = TextLooks.text(block);
+				if (current.hasTileEntity) current.text = TextLooks.text(block);
 				if (current.text != null) savedFields.queueFont();
-				if (current.hasBlockEntity) current.pixels = FlagLooks.pixels(block);
+				if (current.hasTileEntity) current.pixels = FlagLooks.pixels(block);
 			}
 			// saved-field recordings (layer 2) are queued and done one per step, so they don't add up to a hitch
 			if (!current.fieldWork.isEmpty()) {
@@ -432,7 +432,7 @@ public final class PackExporter {
 
 	/**
 	 * As above; {@code blockStateOverride} (e.g. a multipart one) replaces the whole blockstate, and {@code more} (the
-	 * neighbour table entry) counts when comparing a retro export with the normal one. False if this was a retro export
+	 * neighbor table entry) counts when comparing a retro export with the normal one. False if this was a retro export
 	 * that came out the same as the normal one: then nothing is written, and the map uses the normal look.
 	 */
 	boolean finishBlock(Block<?> block, BlockExport export, JsonObject variantsOverride, JsonObject blockStateOverride, String more) {
@@ -459,7 +459,7 @@ public final class PackExporter {
 				+ "\n" + more.replace(key, "<id>");
 		if (!export.retro) normalOutput.put(block, output);
 		else if (output.equals(normalOutput.get(block))) return false;
-		if (variantsOverride == null && !export.fields.isEmpty()) savedFields.addBlockEntityRule(key, export);
+		if (variantsOverride == null && !export.fields.isEmpty()) savedFields.addTileEntityRule(key, export);
 		if (variantsOverride == null && !export.attachments.isEmpty()) savedFields.addAttachmentRules(key, export);
 		if (variantsOverride == null && export.text != null) savedFields.addTextRule(key, export);
 		if (variantsOverride == null && export.pixels != null && !export.pixelSurfaces.isEmpty()) savedFields.addPixelsRule(key, export);
@@ -515,8 +515,8 @@ public final class PackExporter {
 		texts.putAll(files);
 		texts.put("assets/minecraft/blockColors.json", GSON.toJson(blockColors));
 		texts.put("assets/minecraft/blockProperties.json", GSON.toJson(blockProperties));
-		JsonObject neighbours = shapes.table();
-		if (neighbours.size() > 0) texts.put("assets/minecraft/btaNeighbours.json", GSON.toJson(neighbours));
+		JsonObject neighbors = shapes.table();
+		if (neighbors.size() > 0) texts.put("assets/minecraft/btaNeighbors.json", GSON.toJson(neighbors));
 		savedFields.writeRules(texts, itemLooks.models);
 		long renderMillis = System.currentTimeMillis() - startTime;
 		StringBuilder phases = new StringBuilder();
@@ -593,9 +593,9 @@ public final class PackExporter {
 		final Map<String, Integer> modelIndex = new HashMap<>();
 		/** Model index by exact render (see {@link BlockModels#renderKey}), to skip rebuilding identical meta values. */
 		final Map<String, Integer> modelIndexByRender = new HashMap<>();
-		/** Tile entity looks by recording (see {@link BlockEntityLooks#recordingHash}), and their look keys. */
-		final Map<Long, JsonArray> blockEntityLookByRecording = new HashMap<>();
-		final Map<JsonArray, String> blockEntityLookKeys = new IdentityHashMap<>();
+		/** Tile entity looks by recording (see {@link TileEntityLooks#recordingHash}), and their look keys. */
+		final Map<Long, JsonArray> tileEntityLookByRecording = new HashMap<>();
+		final Map<JsonArray, String> tileEntityLookKeys = new IdentityHashMap<>();
 		final List<String> models = new ArrayList<>();
 		final int[] modelIndexByMeta = new int[META_VALUES];
 		/** Tint per metadata value (RGB), or -1 if none. */
@@ -603,12 +603,12 @@ public final class PackExporter {
 		boolean randomOffset;
 		boolean cullsIdentical;
 		/** Drawn (also) by a tile entity renderer: its recorded look is added to each meta's model. */
-		boolean hasBlockEntity;
+		boolean hasTileEntity;
 		/** Variant rotation around the vertical axis (degrees) per meta: the model is an earlier meta's look turned. */
 		final float[] yRotationByMeta = new float[META_VALUES];
 		final Map<String, Float> yRotationByRender = new HashMap<>();
 		/** Tile-entity-only looks so far (model quads) with their model index, to find turned copies. */
-		final List<Map.Entry<JsonArray, Integer>> blockEntityLooks = new ArrayList<>();
+		final List<Map.Entry<JsonArray, Integer>> tileEntityLooks = new ArrayList<>();
 
 		/** Saved tile entity fields that change the look (layer 2); empty if none. */
 		List<SavedFields.Field> fields = List.of();
@@ -635,7 +635,7 @@ public final class PackExporter {
 		/** By base model: values of an additive field that also change the block's own look (see SavedFieldExport). */
 		final Map<Integer, List<SavedFieldExport.BodySwap>> bodySwaps = new HashMap<>();
 
-		/** Same model and same rotation: same look (for the neighbour table's meta classes). */
+		/** Same model and same rotation: same look (for the neighbor table's meta classes). */
 		int[] lookClassByMeta() {
 			int[] classes = new int[META_VALUES];
 			for (int m = 0; m < META_VALUES; m++) classes[m] = modelIndexByMeta[m] * 1024 + Math.round(yRotationByMeta[m] * 2);
@@ -682,25 +682,25 @@ public final class PackExporter {
 		// of them are tinted, particle texture, shading), reuse its model instead of building it again
 		IconCoordinate particle = blockModels.particleTexture(model, meta, faces);
 		boolean ao = blockModels.receivesAmbientOcclusion(block, model, meta);
-		JsonArray blockEntityQuads = null;
-		if (export.hasBlockEntity) {
+		JsonArray tileEntityQuads = null;
+		if (export.hasTileEntity) {
 			try {
 				// meta values often record exactly the same (a multiblock preview of tens of thousands of faces looks
 				// the same for every meta with the same facing): convert each distinct recording once
-				List<BlockEntityRecorder.Quad> recorded = blockEntityLooks.record(block, meta, null);
-				long hash = BlockEntityLooks.recordingHash(recorded);
-				blockEntityQuads = export.blockEntityLookByRecording.get(hash);
-				if (blockEntityQuads == null) {
-					blockEntityQuads = blockEntityLooks.toModelQuads(block.namespaceId().toString(), recorded);
-					export.blockEntityLookByRecording.put(hash, blockEntityQuads);
+				List<TileEntityRecorder.Quad> recorded = tileEntityLooks.record(block, meta, null);
+				long hash = TileEntityLooks.recordingHash(recorded);
+				tileEntityQuads = export.tileEntityLookByRecording.get(hash);
+				if (tileEntityQuads == null) {
+					tileEntityQuads = tileEntityLooks.toModelQuads(block.namespaceId().toString(), recorded);
+					export.tileEntityLookByRecording.put(hash, tileEntityQuads);
 				}
 			} catch (Throwable t) {
-				export.hasBlockEntity = false;
+				export.hasTileEntity = false;
 				warnings.add(block.namespaceId() + ": recording its tile entity failed: " + t);
 			}
 		}
-		String renderKey = BlockModels.renderKey(faces, tints, particle, ao) + (blockEntityQuads == null ? ""
-				: "|te" + export.blockEntityLookKeys.computeIfAbsent(blockEntityQuads, BlockEntityLooks::lookKey));
+		String renderKey = BlockModels.renderKey(faces, tints, particle, ao) + (tileEntityQuads == null ? ""
+				: "|te" + export.tileEntityLookKeys.computeIfAbsent(tileEntityQuads, TileEntityLooks::lookKey));
 		Integer known = export.modelIndexByRender.get(renderKey);
 		if (known != null) {
 			export.modelIndexByMeta[meta] = known;
@@ -719,9 +719,9 @@ public final class PackExporter {
 
 		// a look drawn only by a tile entity that is an earlier one turned (signs and statues turn in 22.5 degree
 		// steps): reuse that model, turned by the variant (any angle; BlueMap applies it as a matrix)
-		if (faces.isEmpty() && blockEntityQuads != null && !blockEntityQuads.isEmpty()) {
-			for (Map.Entry<JsonArray, Integer> look : export.blockEntityLooks) {
-				float y = BlockEntityLooks.turnedBy(look.getKey(), blockEntityQuads);
+		if (faces.isEmpty() && tileEntityQuads != null && !tileEntityQuads.isEmpty()) {
+			for (Map.Entry<JsonArray, Integer> look : export.tileEntityLooks) {
+				float y = TileEntityLooks.turnedBy(look.getKey(), tileEntityQuads);
 				if (Float.isNaN(y)) continue;
 				export.modelIndexByMeta[meta] = look.getValue();
 				export.yRotationByMeta[meta] = y;
@@ -732,13 +732,13 @@ public final class PackExporter {
 			}
 		}
 
-		int index = blockModels.modelIndex(export, block, model, meta, faces, true, tints, blockEntityQuads);
+		int index = blockModels.modelIndex(export, block, model, meta, faces, true, tints, tileEntityQuads);
 		export.modelIndexByMeta[meta] = index;
-		if (faces.isEmpty() && blockEntityQuads != null && !blockEntityQuads.isEmpty())
-			export.blockEntityLooks.add(Map.entry(blockEntityQuads, index));
-		if (export.text != null && blockEntityQuads != null && !export.textLines.containsKey(index)) savedFields.queueTextLines(export, block, meta, index);
+		if (faces.isEmpty() && tileEntityQuads != null && !tileEntityQuads.isEmpty())
+			export.tileEntityLooks.add(Map.entry(tileEntityQuads, index));
+		if (export.text != null && tileEntityQuads != null && !export.textLines.containsKey(index)) savedFields.queueTextLines(export, block, meta, index);
 		// the pattern's surfaces for each look (a flag on a wall hangs differently from one on a pole)
-		if (export.pixels != null && blockEntityQuads != null && !export.pixelSurfaces.containsKey(index)) {
+		if (export.pixels != null && tileEntityQuads != null && !export.pixelSurfaces.containsKey(index)) {
 			JsonObject surfaces = new JsonObject();
 			export.pixelSurfaces.put(index, surfaces);
 			for (boolean on : new boolean[] {true, false}) {
@@ -749,9 +749,9 @@ public final class PackExporter {
 				});
 			}
 		}
-		if (!export.fields.isEmpty() && blockEntityQuads != null && !export.fieldModels.containsKey(index)) {
+		if (!export.fields.isEmpty() && tileEntityQuads != null && !export.fieldModels.containsKey(index)) {
 			try {
-				savedFields.recordFields(export, block, model, meta, faces, tints, index, blockEntityQuads);
+				savedFields.recordFields(export, block, model, meta, faces, tints, index, tileEntityQuads);
 			} catch (Throwable t) {
 				warnings.add(block.namespaceId() + ": recording saved fields failed: " + t);
 				BlueMapClient.LOGGER.warn("BlueMap for BTA: recording the saved fields of {} failed", block.namespaceId(), t);
@@ -772,7 +772,7 @@ public final class PackExporter {
 	}
 
 	/**
-	 * Fluids go to BlueMap's liquid renderer, which shapes the surface from the neighbouring fluid levels (BTA keeps
+	 * Fluids go to BlueMap's liquid renderer, which shapes the surface from the neighboring fluid levels (BTA keeps
 	 * the level in the metadata) and hides faces between blocks of the same fluid. The textures are the ones BTA
 	 * draws on the top (still) and sides (flowing) of a lone source block.
 	 */

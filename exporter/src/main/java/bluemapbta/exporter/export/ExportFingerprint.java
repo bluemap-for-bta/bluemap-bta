@@ -36,7 +36,7 @@ final class ExportFingerprint {
 			// BTA's connected glass textures are a video setting; the export follows the player's choice
 			digest.update(("connected glass " + GameSettings.CONNECTED_GLASS.value + "\n").getBytes(StandardCharsets.UTF_8));
 			digest.update(("biome water " + GameSettings.BIOME_WATER.value + "\n").getBytes(StandardCharsets.UTF_8));
-			// leaves shade their neighbours only with Tree Shadows on
+			// leaves shade their neighbors only with Tree Shadows on
 			digest.update(("tree shadows " + GameSettings.TREE_SHADOWS.value + "\n").getBytes(StandardCharsets.UTF_8));
 			digest.update(("text outline " + GameSettings.TEXT_OUTLINE_QUALITY.value + "\n").getBytes(StandardCharsets.UTF_8));
 			// items in gold meshes are drawn flat or 3D by this setting

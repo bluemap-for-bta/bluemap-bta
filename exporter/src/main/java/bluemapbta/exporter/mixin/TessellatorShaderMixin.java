@@ -1,6 +1,6 @@
 package bluemapbta.exporter.mixin;
 
-import bluemapbta.exporter.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.TileEntityRecorder;
 import net.minecraft.client.render.renderer.DrawMode;
 import net.minecraft.client.render.tessellator.TessellatorShader;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,14 +16,14 @@ public abstract class TessellatorShaderMixin {
 
 	@Inject(method = "draw", at = @At("HEAD"), cancellable = true)
 	private void bluemapbta$record(CallbackInfo ci) {
-		if (!BlockEntityRecorder.isActive()) return;
+		if (!TileEntityRecorder.isActive()) return;
 		ci.cancel();
 		TessellatorShader t = (TessellatorShader) (Object) this;
 		t.drawing = false;
 		int count = t.vertexCount;
 		if (count == 0) return;
 		if (t.drawMode != DrawMode.TRIANGLES) {
-			BlockEntityRecorder.note("tessellator: draw mode " + t.drawMode + " not recorded");
+			TileEntityRecorder.note("tessellator: draw mode " + t.drawMode + " not recorded");
 			return;
 		}
 		boolean color = (t.config & 1) != 0, texture = (t.config & 2) != 0, light = (t.config & 4) != 0, normal = (t.config & 8) != 0;
@@ -50,8 +50,8 @@ public abstract class TessellatorShaderMixin {
 				uv[i * 2 + 1] = data.getFloat(at + 4);
 			}
 		}
-		if (!texture) BlockEntityRecorder.note("tessellator: untextured draw");
-		BlockEntityRecorder.addTriangles(xyz, uv, colors, count, "tessellator");
+		if (!texture) TileEntityRecorder.note("tessellator: untextured draw");
+		TileEntityRecorder.addTriangles(xyz, uv, colors, count, "tessellator");
 	}
 
 }

@@ -1,6 +1,6 @@
 package bluemapbta.exporter.mixin;
 
-import bluemapbta.exporter.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.TileEntityRecorder;
 import net.minecraft.client.render.block.color.BlockColorCustom;
 import net.minecraft.client.render.colorizer.Colorizer;
 import org.spongepowered.asm.mixin.Final;
@@ -21,7 +21,7 @@ public abstract class BlockColorCustomMixin {
 
 	@Inject(method = "getFallbackColor", at = @At("HEAD"), cancellable = true)
 	private void bluemapbta$exportColor(int meta, int tintIndex, CallbackInfoReturnable<Integer> cir) {
-		Integer color = BlockEntityRecorder.fallbackColor(colorizer);
+		Integer color = TileEntityRecorder.fallbackColor(colorizer);
 		if (color != null) cir.setReturnValue(color);
 	}
 

@@ -15,14 +15,14 @@ import java.util.*;
  */
 final class TextLooks {
 
-	private final BlockEntityLooks looks;
+	private final TileEntityLooks looks;
 	private final Map<String, BufferedImage> images;
 
 	/**
 	 * @param looks  the recorder, to record the block with saved text
 	 * @param images pack images by zip path; font pages and the outline texture are added here
 	 */
-	TextLooks(BlockEntityLooks looks, Map<String, BufferedImage> images) {
+	TextLooks(TileEntityLooks looks, Map<String, BufferedImage> images) {
 		this.looks = looks;
 		this.images = images;
 	}
@@ -37,9 +37,9 @@ final class TextLooks {
 	}
 
 	/** Records the block with saved text, keeping only the glyphs (block units). */
-	List<BlockEntityRecorder.Quad> recordText(Block<?> block, int meta, CompoundTag saved) {
-		List<BlockEntityRecorder.Quad> glyphs = new ArrayList<>();
-		for (BlockEntityRecorder.Quad q : looks.record(block, meta, saved)) if (q.source().equals("font")) glyphs.add(q);
+	List<TileEntityRecorder.Quad> recordText(Block<?> block, int meta, CompoundTag saved) {
+		List<TileEntityRecorder.Quad> glyphs = new ArrayList<>();
+		for (TileEntityRecorder.Quad q : looks.record(block, meta, saved)) if (q.source().equals("font")) glyphs.add(q);
 		return glyphs;
 	}
 
@@ -70,29 +70,29 @@ final class TextLooks {
 		var font = fr.getFont(); // the player's Font setting, as signs use it
 		if (!font.canRenderChar(c)) return null;
 		var tess = fr.getTessellator();
-		int frames = BlockEntityRecorder.frameDepth();
+		int frames = TileEntityRecorder.frameDepth();
 		GLRenderer.pushFrame();
-		BlockEntityRecorder.start();
+		TileEntityRecorder.start();
 		double advance;
-		List<BlockEntityRecorder.Quad> glyphs;
+		List<TileEntityRecorder.Quad> glyphs;
 		try {
 			GLRenderer.modelM4f().identity();
 			tess.startDrawing();
 			tess.setTexture(font.textureForChar(c));
 			advance = font.renderChar(tess, c, 0, 0, 0);
 			tess.draw();
-			glyphs = BlockEntityRecorder.stop();
+			glyphs = TileEntityRecorder.stop();
 		} finally {
-			if (BlockEntityRecorder.isActive()) BlockEntityRecorder.stop();
-			BlockEntityRecorder.restoreFrames(frames);
+			if (TileEntityRecorder.isActive()) TileEntityRecorder.stop();
+			TileEntityRecorder.restoreFrames(frames);
 		}
 		JsonArray out = new JsonArray();
-		out.add(BlockEntityLooks.round(advance));
+		out.add(TileEntityLooks.round(advance));
 		if (glyphs.size() == 1) {
-			BlockEntityRecorder.Quad g = glyphs.get(0);
+			TileEntityRecorder.Quad g = glyphs.get(0);
 			// recorded corners: 0 = mesh (0,1), 2 = mesh (1,0); written as x(0) x(1) y(0) y(1) u(0) u(1) v(0) v(1)
 			float[] p = g.xyz(), t = g.uv();
-			for (double v : new double[] {p[0], p[6], p[7], p[1], t[0] * 16, t[4] * 16, t[5] * 16, t[1] * 16}) out.add(BlockEntityLooks.round(v));
+			for (double v : new double[] {p[0], p[6], p[7], p[1], t[0] * 16, t[4] * 16, t[5] * 16, t[1] * 16}) out.add(TileEntityLooks.round(v));
 			out.add(fontPage(g.glTexture()));
 		}
 		return out;
@@ -101,7 +101,7 @@ final class TextLooks {
 	private int fontPage(int glTexture) {
 		return fontPages.computeIfAbsent(glTexture, id -> {
 			int index = fontPageKeys.size();
-			BufferedImage image = BlockEntityLooks.readTexture(id);
+			BufferedImage image = TileEntityLooks.readTexture(id);
 			String path = "font/" + index;
 			fontPageKeys.add(PackExporter.NAMESPACE + ":block/te/" + path);
 			fontPageImages.add(image);
@@ -113,7 +113,7 @@ final class TextLooks {
 	/**
 	 * Outlines for every glyph in {@code chars} (BTA's font shader: a glyph's pixels grown by 2 texels in each
 	 * direction, a 5x5 square, drawn behind it in a quarter of its colour): baked into one texture
-	 * ({@link #FONT_OUTLINE_KEY}), each glyph's own outline in its own slot, so neighbouring glyphs on a font page don't
+	 * ({@link #FONT_OUTLINE_KEY}), each glyph's own outline in its own slot, so neighboring glyphs on a font page don't
 	 * bleed in. Appends {@code [x0, x1, y0, y1, u0, u1, v0, v1]} of the outline quad (1 font unit = 2 texels larger on
 	 * each side) to each glyph entry.
 	 */
@@ -170,10 +170,10 @@ final class TextLooks {
 			// mesh corner 0 is the low texel edge unless the glyph's texture coordinates run backwards
 			boolean uBack = tx1 < tx0, vBack = ty1 < ty0;
 			double ou0 = sx / aw * 16, ou1 = (sx + w + 4) / aw * 16, ov0 = sy / ah * 16, ov1 = (sy + h + 4) / ah * 16;
-			g.add(BlockEntityLooks.round(g.get(1).getAsDouble() - 1)); g.add(BlockEntityLooks.round(g.get(2).getAsDouble() + 1));
-			g.add(BlockEntityLooks.round(g.get(3).getAsDouble() - 1)); g.add(BlockEntityLooks.round(g.get(4).getAsDouble() + 1));
-			g.add(BlockEntityLooks.round(uBack ? ou1 : ou0)); g.add(BlockEntityLooks.round(uBack ? ou0 : ou1));
-			g.add(BlockEntityLooks.round(vBack ? ov1 : ov0)); g.add(BlockEntityLooks.round(vBack ? ov0 : ov1));
+			g.add(TileEntityLooks.round(g.get(1).getAsDouble() - 1)); g.add(TileEntityLooks.round(g.get(2).getAsDouble() + 1));
+			g.add(TileEntityLooks.round(g.get(3).getAsDouble() - 1)); g.add(TileEntityLooks.round(g.get(4).getAsDouble() + 1));
+			g.add(TileEntityLooks.round(uBack ? ou1 : ou0)); g.add(TileEntityLooks.round(uBack ? ou0 : ou1));
+			g.add(TileEntityLooks.round(vBack ? ov1 : ov0)); g.add(TileEntityLooks.round(vBack ? ov0 : ov1));
 		}
 	}
 

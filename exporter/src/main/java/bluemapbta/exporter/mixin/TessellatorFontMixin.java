@@ -1,6 +1,6 @@
 package bluemapbta.exporter.mixin;
 
-import bluemapbta.exporter.export.BlockEntityRecorder;
+import bluemapbta.exporter.export.TileEntityRecorder;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.client.render.tessellator.TessellatorFont;
 import org.spongepowered.asm.mixin.Final;
@@ -29,7 +29,7 @@ public abstract class TessellatorFontMixin {
 
 	@Inject(method = "draw", at = @At("HEAD"), cancellable = true)
 	private void bluemapbta$record(CallbackInfo ci) {
-		if (!BlockEntityRecorder.isActive() || !drawing) return;
+		if (!TileEntityRecorder.isActive() || !drawing) return;
 		ci.cancel();
 		drawing = false;
 		int[] ranges = new int[renderRanges.size() + (texture != -1 ? 3 : 0)];
@@ -39,12 +39,12 @@ public abstract class TessellatorFontMixin {
 			ranges[ranges.length - 2] = start;
 			ranges[ranges.length - 1] = vertexCount;
 		}
-		BlockEntityRecorder.addGlyphs(data.duplicate().order(data.order()).flip(), ranges);
+		TileEntityRecorder.addGlyphs(data.duplicate().order(data.order()).flip(), ranges);
 	}
 
 	@Inject(method = "record", at = @At("RETURN"))
 	private void bluemapbta$keep(int vao, int vbo, CallbackInfoReturnable<TessellatorFont.FontRenderBuffer> cir) {
-		BlockEntityRecorder.fontBufferCreated(cir.getReturnValue(), data);
+		TileEntityRecorder.fontBufferCreated(cir.getReturnValue(), data);
 	}
 
 }

@@ -34,7 +34,7 @@ import java.util.*;
 
 /**
  * Block models, tints and ambient occlusion: renders a block into faces (with the plant offset removed), decides which
- * faces BTA tints and with what, whether the block shades its neighbours and is shaded by them, and builds the model
+ * faces BTA tints and with what, whether the block shades its neighbors and is shaded by them, and builds the model
  * JSON (quads) for them. Also copies the used textures and colour maps out of the game. Main thread only.
  */
 final class BlockModels {
@@ -235,7 +235,7 @@ final class BlockModels {
 	}
 
 	/**
-	 * How strongly the block shades the corners of its neighbours' faces, BTA's own value (1 for opaque cubes, 0.8
+	 * How strongly the block shades the corners of its neighbors' faces, BTA's own value (1 for opaque cubes, 0.8
 	 * for leaves with Tree Shadows on, 0 for glass, ...): {@code occluding}, and {@code occlusionStrength} if partial.
 	 */
 	void addOcclusion(JsonObject props, Block<?> block) {
@@ -246,8 +246,8 @@ final class BlockModels {
 		if (strength > 0 && strength < 1) props.addProperty("occlusionStrength", strength);
 	}
 
-	/** The edge neighbours of a block: shading corners without covering (and hiding) any face. */
-	private static final int[][] EDGE_NEIGHBOURS = {
+	/** The edge neighbors of a block: shading corners without covering (and hiding) any face. */
+	private static final int[][] EDGE_NEIGHBORS = {
 			{1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0}, {1, 0, 1}, {-1, 0, 1},
 			{1, 0, -1}, {-1, 0, -1}, {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}};
 	private final FakeWorld aoAlone = new FakeWorld(), aoShaded = new FakeWorld();
@@ -263,7 +263,7 @@ final class BlockModels {
 		aoAlone.set(at[0], at[1], at[2], block, meta);
 		aoShaded.clear();
 		aoShaded.set(at[0], at[1], at[2], block, meta);
-		for (int[] d : EDGE_NEIGHBOURS) aoShaded.set(at[0] + d[0], at[1] + d[1], at[2] + d[2], Blocks.STONE, 0);
+		for (int[] d : EDGE_NEIGHBORS) aoShaded.set(at[0] + d[0], at[1] + d[1], at[2] + d[2], Blocks.STONE, 0);
 		Boolean setting = GameSettings.AMBIENT_OCCLUSION.value;
 		GameSettings.AMBIENT_OCCLUSION.value = true;
 		try {
@@ -350,15 +350,15 @@ final class BlockModels {
 	/** Draws a block model; a model that leaves GLRenderer frames pushed (e.g. throwing halfway) has them popped. */
 	static void render(BlockModel<?> model, net.minecraft.client.render.tessellator.TessellatorGeneral tess,
 					   net.minecraft.core.world.WorldSource world, TilePos pos) {
-		int frames = BlockEntityRecorder.frameDepth();
+		int frames = TileEntityRecorder.frameDepth();
 		try {
 			model.render(tess, world, pos);
 		} finally {
-			if (frames >= 0 && BlockEntityRecorder.frameDepth() != frames) BlockEntityRecorder.restoreFrames(frames);
+			if (frames >= 0 && TileEntityRecorder.frameDepth() != frames) TileEntityRecorder.restoreFrames(frames);
 		}
 	}
 
-	/** Renders the block at {@code at} in the world as it is set up (the block and any neighbours). */
+	/** Renders the block at {@code at} in the world as it is set up (the block and any neighbors). */
 	List<Face> renderPrepared(BlockModel<?> model, int[] at) {
 		TilePos pos = new TilePos(at[0], at[1], at[2]);
 		tess.reset();
@@ -621,7 +621,7 @@ final class BlockModels {
 		return quad;
 	}
 
-	/** Faces lying on the block boundary and facing out are hidden by a culling neighbour, as BTA does. */
+	/** Faces lying on the block boundary and facing out are hidden by a culling neighbor, as BTA does. */
 	private static String cullface(Face face) {
 		int axis;
 		double plane;

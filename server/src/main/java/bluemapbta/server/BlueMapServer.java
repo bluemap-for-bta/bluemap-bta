@@ -47,7 +47,7 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 	private final Plugin plugin;
 	private final List<ServerEventListener> listeners = new CopyOnWriteArrayList<>();
 	private final PlayerTracker players = new PlayerTracker(listeners);
-	private final ColorSeasonSampler colorSeasons = new ColorSeasonSampler();
+	private final ColorContextSampler colorContexts = new ColorContextSampler();
 	private volatile @Nullable MinecraftServer server;
 	/**
 	 * What BlueMap's threads read about the server's worlds. BTA's world map is not thread-safe, so these are
@@ -56,7 +56,7 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 	private volatile @Nullable Path worldFolder;
 	private volatile List<ServerWorld> loadedWorlds = Collections.emptyList();
 	/** Whether the last attempt failed, so a persistent error is logged once instead of on every tick. */
-	private boolean playerUpdateFailing, colorSeasonSampleFailing;
+	private boolean playerUpdateFailing, colorContextSampleFailing;
 
 	public BlueMapServer() {
 		Logger.global.clear();
@@ -68,7 +68,7 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 	public void onInitializeServer() {
 		instance = this;
 		RegistryExport.afterExport(this::onServerStarted);
-		colorSeasons.install();
+		colorContexts.install();
 
 		// BTA's own (Brigadier) command registration; commands only work once the server has started
 		CommandManager.registerServerCommand(dispatcher -> BrigadierBridge.createCommandNodes(
@@ -81,7 +81,7 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 	private void onServerStarted(MinecraftServer startedServer) {
 		this.server = startedServer;
 		this.worldFolder = computeWorldFolder(startedServer);
-		colorSeasons.sample(startedServer); // before BlueMap loads: its first renders already use the season
+		colorContexts.sample(startedServer); // before BlueMap loads: its first renders already use the season
 		refreshLoadedWorlds(startedServer);
 		new Thread(() -> {
 			Logger.global.logInfo("Loading BlueMap...");
@@ -126,7 +126,7 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 		BlueMapServer host = instance;
 		if (host == null || host.server != server) return;
 		host.updatePlayers();
-		if (host.colorSeasons.tickDue()) host.sampleColorSeasons(server);
+		if (host.colorContexts.tickDue()) host.sampleColorContexts(server);
 	}
 
 	private void updatePlayers() {
@@ -139,14 +139,14 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 		}
 	}
 
-	private void sampleColorSeasons(MinecraftServer server) {
+	private void sampleColorContexts(MinecraftServer server) {
 		try {
-			colorSeasons.sample(server);
+			colorContexts.sample(server);
 			refreshLoadedWorlds(server);
-			colorSeasonSampleFailing = false;
+			colorContextSampleFailing = false;
 		} catch (RuntimeException e) {
-			if (!colorSeasonSampleFailing) Logger.global.logError("Exception trying to read the seasons (further errors are not logged until it works again)", e);
-			colorSeasonSampleFailing = true;
+			if (!colorContextSampleFailing) Logger.global.logError("Exception trying to read the seasons (further errors are not logged until it works again)", e);
+			colorContextSampleFailing = true;
 		}
 	}
 

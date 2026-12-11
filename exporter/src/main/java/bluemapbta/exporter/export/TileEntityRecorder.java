@@ -21,7 +21,7 @@ import java.util.Map;
  * mixins on both hand the geometry here, transformed by the current model matrix, along with the texture bound at
  * the time. While {@link #isActive()} is false everything draws as usual.
  */
-public final class BlockEntityRecorder {
+public final class TileEntityRecorder {
 
 	/**
 	 * One recorded quad: 4 corners (x, y, z), their texture coordinates (u, v, 0-1 of the texture), colour;
@@ -39,7 +39,7 @@ public final class BlockEntityRecorder {
 	private static final List<Quad> quads = new ArrayList<>();
 	private static final List<String> notes = new ArrayList<>();
 
-	private BlockEntityRecorder() {}
+	private TileEntityRecorder() {}
 
 	/** While recording: colours for colour-mapped items (see BlockColorCustomMixin), or null to leave them to BTA. */
 	public static java.util.function.Function<net.minecraft.client.render.colorizer.Colorizer, Integer> fallbackColors;
