@@ -24,8 +24,9 @@ The files are the same as on the wiki's [Configs](https://bluemap.bluecolored.de
 
 | Setting | File | Difference |
 |---|---|---|
-| `update-cooldown` | `core.conf` | Default 10 s (BlueMap: 60 s). The first change to an area shows after about a second; further changes in the cooldown are collected into one update. |
+| `update-cooldown` | `core.conf` | Default 10 s (BlueMap: 60 s), half of it near online players. The first change to an area shows after about a second; further changes in the cooldown are collected into one update. |
 | `skip-new-dimensions` | `core.conf` | New. Dimensions that shouldn't get a map automatically (see below). |
+| `live-update-stats` | `core.conf` | New, default off. A log line every 10 minutes (only when something changed) on how quickly changes reach the map, including BTA's autosaves. |
 | `metrics` | `core.conf` | Removed; nothing is reported anywhere. |
 | `accept-download` | `core.conf` | Removed (see above). |
 | `pause-checks-while-empty` | `plugin.conf` | New, default on. While nobody is online, the regular full check for changes pauses. Saved changes still show up. |
@@ -43,7 +44,12 @@ To get rid of such a map, delete its file and list the dimension in `skip-new-di
 - Blocks, block entities, biome and season colours come from the exported pack and follow BTA's rules. The map
   switches its colours when the world's season changes (a full re-render, areas near players first).
 - Entities (mobs, items, paintings) aren't drawn.
-- Changes show up within seconds. Areas near online players are updated first, ahead of a running full render.
+- Changes show up within seconds of BTA saving them. Areas near online players are updated first, nearest first,
+  ahead of a running full render, and with half the `update-cooldown`.
+- BTA's autosave writes chunks players changed first (nearest first), so they reach the map at the next autosave
+  instead of waiting behind other chunks. Only the order changes: the same chunks, at most `maxChunksSavedPerAutosave`
+  per autosave, at the same times. If another mod replaces BTA's saving, BTA's order stays (`live-update-stats`
+  reports it).
 - Corner shading follows BTA (e.g. leaves shade less than stone).
 
 ## Web app
