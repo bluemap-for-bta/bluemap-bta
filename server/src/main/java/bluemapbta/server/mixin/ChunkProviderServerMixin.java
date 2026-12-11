@@ -108,7 +108,7 @@ public abstract class ChunkProviderServerMixin {
 	private void bluemapbta$afterSave(boolean force, ProgressListener progress, CallbackInfoReturnable<Boolean> cir) {
 		if (bluemapbta$waitingBefore <= 0) return; // a full save, stats off, or nothing to write
 		int waiting = bluemapbta$countWaiting();
-		LiveUpdateStats.autosave(world.dimension.languageKey, bluemapbta$waitingBefore - waiting,
+		LiveUpdateStats.recordAutosave(world.dimension.languageKey, bluemapbta$waitingBefore - waiting,
 				!cir.getReturnValueZ(), // false: stopped at maxChunksSavedPerAutosave
 				bluemapbta$putPlayersFirst, bluemapbta$orderHookRan, waiting);
 	}
