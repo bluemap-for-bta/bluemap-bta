@@ -51,7 +51,10 @@ import java.util.zip.ZipOutputStream;
  */
 public final class PackExporter {
 
-	/** Bump to force a re-export after changing what the exporter writes. */
+	/**
+	 * Bump to force a re-export after changing what the exporter writes. Must match the fork's
+	 * {@code BtaResourcePacks.PACK_FORMAT}: the server only uses packs of exactly this format.
+	 */
 	static final int FORMAT = 45;
 	/** Suffix of a block's id for its look in retro worlds (see {@link ExportLook}): {@code block/door_dungeon_bronze.retro}. */
 	static final String RETRO_SUFFIX = ".retro";
@@ -305,7 +308,7 @@ public final class PackExporter {
 		List<String> older = new ArrayList<>();
 		try (var files = Files.list(current.toAbsolutePath().getParent())) {
 			files.map(f -> f.getFileName().toString())
-					.filter(n -> n.startsWith(PACK_PREFIX) && n.endsWith(PACK_SUFFIX) || n.equals("bta-extracted.zip"))
+					.filter(n -> n.startsWith(PACK_PREFIX) && n.endsWith(PACK_SUFFIX))
 					.filter(n -> !n.equals(current.getFileName().toString()))
 					.sorted()
 					.forEach(older::add);
