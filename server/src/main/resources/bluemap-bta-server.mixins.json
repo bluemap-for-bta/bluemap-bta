@@ -8,7 +8,6 @@
 	},
 	"server": [
 		"ChunkProviderServerMixin",
-		"ChunkSaveOrderMixin",
 		"MinecraftServerMixin",
 		"PlayerListMixin"
 	]

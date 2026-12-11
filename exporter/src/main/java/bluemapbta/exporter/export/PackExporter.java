@@ -108,15 +108,17 @@ public final class PackExporter {
 	private final SavedFieldExport savedFields = new SavedFieldExport(this, blockEntityLooks, textLooks, flagLooks, heldItems);
 	private final ItemLookExport itemLooks = new ItemLookExport(heldItems, savedFields);
 
-	private static volatile boolean running;
+	/** The export in progress (from its start until its pack is written, it failed or it was abandoned), or null. */
+	private static volatile PackExporter running;
 
-	/** True from the start of an export until its pack is written (or failed). */
+	/** True from the start of an export until its pack is written, it failed or it was abandoned. */
 	public static boolean isRunning() {
-		return running;
+		return running != null;
 	}
 
 	private PackExporter(Path dataFolder, String fingerprint) {
-		running = true;
+		running = this;
+		ExportLook.askedRetro.clear();
 		this.dataFolder = dataFolder;
 		this.fingerprint = fingerprint;
 		this.blocks = new ArrayList<>(Blocks.blockMap.values());
@@ -155,9 +157,17 @@ public final class PackExporter {
 		}
 	}
 
-	/** True if the game reloaded its textures or models since this export started; it must start over. */
+	/**
+	 * True if the game reloaded its textures or models while this export was still recording; it must start over.
+	 * Once the pack is being written everything it needs has been read, so a reload no longer matters.
+	 */
 	public boolean isOutdated() {
-		return TextureRegistry.reloadGeneration != generation;
+		return !writing && TextureRegistry.reloadGeneration != generation;
+	}
+
+	/** Ends this export without a pack (it failed, or is replaced by a new one). */
+	public void abandon() {
+		if (running == this) running = null;
 	}
 
 	/**
@@ -561,7 +571,7 @@ public final class PackExporter {
 				BlueMapClient.LOGGER.error("BlueMap for BTA: writing the resource pack failed", t);
 			} finally {
 				written = true;
-				running = false;
+				abandon();
 			}
 		}, "BlueMap-BTA-PackWriter");
 		writer.setDaemon(false);

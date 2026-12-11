@@ -479,12 +479,20 @@ final class BlockEntityLooks {
 	/** A texture's pixels, read back from OpenGL: files (with texture packs applied) and generated textures alike. */
 	static BufferedImage readTexture(int glTexture) {
 		if (glTexture < 0) return null;
-		GL11.glBindTexture(GL11.GL_TEXTURE_2D, glTexture);
-		int w = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
-		int h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
-		if (w <= 0 || h <= 0 || (long) w * h > 4096 * 4096) return null;
-		ByteBuffer buf = BufferUtils.createByteBuffer(w * h * 4);
-		GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+		// the game's texture manager remembers what it bound last: put its binding back afterwards
+		int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+		ByteBuffer buf;
+		int w, h;
+		try {
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, glTexture);
+			w = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
+			h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
+			if (w <= 0 || h <= 0 || (long) w * h > 4096 * 4096) return null;
+			buf = BufferUtils.createByteBuffer(w * h * 4);
+			GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+		} finally {
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+		}
 		BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
 		int[] row = new int[w];
 		for (int y = 0; y < h; y++) {

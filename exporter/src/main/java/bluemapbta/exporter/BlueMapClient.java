@@ -87,6 +87,7 @@ public final class BlueMapClient implements ClientModInitializer {
 			try {
 				if (export.isOutdated()) {
 					LOGGER.info("BlueMap for BTA: textures were reloaded, restarting the export");
+					export.abandon();
 					startExport();
 				}
 				if (export != null) export.step(budget(mc));
@@ -100,6 +101,7 @@ public final class BlueMapClient implements ClientModInitializer {
 					else showStatus("BlueMap: map resources ready", DONE_MESSAGE_MILLIS);
 				}
 			} catch (Throwable t) {
+				if (export != null) export.abandon();
 				export = null;
 				LOGGER.error("BlueMap for BTA: exporting the resource pack failed", t);
 				showStatus(FAILED_MESSAGE, FAILED_MESSAGE_MILLIS);

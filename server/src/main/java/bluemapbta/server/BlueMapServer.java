@@ -99,7 +99,9 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 			try {
 				plugin.load();
 				if (plugin.isLoaded()) Logger.global.logInfo("BlueMap loaded!");
-			} catch (IOException | RuntimeException e) {
+			} catch (IOException | RuntimeException | LinkageError e) {
+				// LinkageError: e.g. a class missing from the shaded jar; unload what got loaded instead of leaving
+				// BlueMap half-started
 				Logger.global.logError("Failed to load BlueMap!", e);
 				plugin.unload();
 			}
