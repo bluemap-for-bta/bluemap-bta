@@ -5,6 +5,7 @@ import de.bluecolored.bluemap.common.plugin.text.Text;
 import de.bluecolored.bluemap.common.serverinterface.Gamemode;
 import de.bluecolored.bluemap.common.serverinterface.Player;
 import de.bluecolored.bluemap.common.serverinterface.ServerWorld;
+import de.bluecolored.bluemap.core.util.Key;
 import net.minecraft.core.enums.LightLayer;
 import net.minecraft.core.net.command.TextFormatting;
 import net.minecraft.core.world.World;
@@ -69,12 +70,13 @@ public class BtaPlayer extends Player {
 		this.name = Text.of(TextFormatting.removeAllFormatting(displayName));
 		this.nameColor = chatColor(player.chatColor);
 
-		World level = player.world;
-		if (level != null) {
-			this.world = new BtaServerWorld(worldFolder, level.dimension.languageKey);
+		World btaWorld = player.world;
+		if (btaWorld != null) {
+			Key dimension = BtaServerWorld.dimensionKey(btaWorld.dimension.languageKey);
+			if (world == null || !world.getDimension().equals(dimension)) this.world = new BtaServerWorld(worldFolder, btaWorld.dimension.languageKey);
 			TilePos pos = new TilePos((int) Math.floor(player.x), (int) Math.floor(player.y), (int) Math.floor(player.z));
-			this.skyLight = level.getSavedLightValue(LightLayer.Sky, pos);
-			this.blockLight = level.getSavedLightValue(LightLayer.Block, pos);
+			this.skyLight = btaWorld.getSavedLightValue(LightLayer.Sky, pos);
+			this.blockLight = btaWorld.getSavedLightValue(LightLayer.Block, pos);
 		}
 
 		this.position = new Vector3d(player.x, player.y, player.z);

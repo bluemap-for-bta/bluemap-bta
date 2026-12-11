@@ -13,6 +13,8 @@ val modVersion = "${providers.gradleProperty("mod_version").get()}+$btaVersion"
 
 // Packages relocated into bluemapbta.shadow.* in the shipped jar. The engine module bundles these;
 // modules that call the engine relocate their own references with the same list (applyBlueMapRelocations).
+// jpountz: lz4's native library is found by a path derived from the (relocated) package name; if lz4 ever uses a literal
+// path, it silently falls back to the slow pure-Java version.
 // Not relocated, because BlueMapAPI exposes them to other mods: de.bluecolored.bluemap.api,
 // com.flowpowered.math (nested jar) and com.google.gson (BTA's own copy).
 val blueMapRelocations = mapOf(
@@ -22,10 +24,8 @@ val blueMapRelocations = mapOf(
 	"net.kyori" to "adventure",
 	"io.airlift" to "airlift",
 	"com.github.benmanes.caffeine" to "caffeine",
-	"org.checkerframework" to "checkerframework",
 	"com.google.errorprone" to "errorprone",
 	"org.spongepowered.configurate" to "configurate",
-	"com.typesafe.config" to "typesafe.config",
 	"io.leangen.geantyref" to "geantyref",
 	"net.jpountz" to "jpountz"
 )

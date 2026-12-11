@@ -16,7 +16,12 @@ public class BtaServerWorld implements ServerWorld {
 
 	public BtaServerWorld(Path worldFolder, String dimensionLanguageKey) {
 		this.worldFolder = worldFolder;
-		this.dimension = new Key("minecraft", dimensionLanguageKey);
+		this.dimension = dimensionKey(dimensionLanguageKey);
+	}
+
+	/** The key of a dimension, as BlueMap's BTA loader names it. */
+	public static Key dimensionKey(String dimensionLanguageKey) {
+		return new Key("minecraft", dimensionLanguageKey);
 	}
 
 	@Override

@@ -16,12 +16,12 @@ public abstract class PlayerListMixin {
 
 	@Inject(method = "playerLoggedIn", at = @At("TAIL"))
 	private void bluemapbta$afterPlayerLoggedIn(PlayerServer player, CallbackInfo ci) {
-		BlueMapServer.onPlayerJoin(player);
+		BlueMapServer.handlePlayerJoin(player);
 	}
 
 	@Inject(method = "playerLoggedOut", at = @At("HEAD"))
 	private void bluemapbta$beforePlayerLoggedOut(PlayerServer player, CallbackInfo ci) {
-		BlueMapServer.onPlayerLeave(player);
+		BlueMapServer.handlePlayerLeave(player);
 	}
 
 }

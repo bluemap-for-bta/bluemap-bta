@@ -1,7 +1,5 @@
 // The BlueMap engine (the fork's core and common projects) packaged as a Fabric library mod.
-// Everything is shaded and relocated (see blueMapRelocations in the root build), except what
-// BlueMapAPI exposes to other mods: the API itself, flow-math (nested as its own jar) and Gson
-// (BTA's own copy).
+// Everything is shaded and relocated; see blueMapRelocations in the root build for what is not.
 
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 

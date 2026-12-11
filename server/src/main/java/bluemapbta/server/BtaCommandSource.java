@@ -11,9 +11,9 @@ import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.minecraft.core.entity.player.Player;
 import net.minecraft.core.net.command.TextFormatting;
-import net.minecraft.server.MinecraftServer;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
 
@@ -45,11 +45,11 @@ public class BtaCommandSource implements CommandSource {
 			Map.entry(NamedTextColor.WHITE, TextFormatting.WHITE)
 	);
 
-	private final MinecraftServer server;
+	private final @Nullable Path worldFolder;
 	private final net.minecraft.core.net.command.CommandSource delegate;
 
-	public BtaCommandSource(MinecraftServer server, net.minecraft.core.net.command.CommandSource delegate) {
-		this.server = server;
+	public BtaCommandSource(@Nullable Path worldFolder, net.minecraft.core.net.command.CommandSource delegate) {
+		this.worldFolder = worldFolder;
 		this.delegate = delegate;
 	}
 
@@ -109,8 +109,8 @@ public class BtaCommandSource implements CommandSource {
 	@Override
 	public Optional<ServerWorld> getWorld() {
 		Player player = sender();
-		if (player == null || player.world == null) return Optional.empty();
-		return Optional.of(new BtaServerWorld(BlueMapServer.getWorldFolder(server), player.world.dimension.languageKey));
+		if (worldFolder == null || player == null || player.world == null) return Optional.empty();
+		return Optional.of(new BtaServerWorld(worldFolder, player.world.dimension.languageKey));
 	}
 
 	private @Nullable Player sender() {

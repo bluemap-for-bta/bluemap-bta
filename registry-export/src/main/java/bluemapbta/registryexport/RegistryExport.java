@@ -35,8 +35,9 @@ import java.util.stream.Collectors;
 
 /**
  * Writes the live BTA registries (blocks, biomes, dimensions) to {@code config/bluemap-bta/bta-registry.json}
- * once the server has started (called from {@code MinecraftServerMixin}). BTA saves don't record which numeric block id belongs to which block, and mods
- * can assign ids per server, so BlueMap needs this table from the running game. See {@code FORMAT.md}.
+ * once the server has started (called from {@code MinecraftServerMixin}). BTA saves don't record which numeric block
+ * id belongs to which block, and mods can assign ids per server, so BlueMap needs this table from the running game.
+ * See {@code FORMAT.md}.
  */
 public final class RegistryExport {
 

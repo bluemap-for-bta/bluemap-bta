@@ -6,7 +6,7 @@ name: Build
 
 on:
   push:
-    branches: ["*"]
+    branches: ["**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -14,32 +14,48 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request supersedes the running build. Tag builds are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout bluemap-bta
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: bluemap-bta
+          persist-credentials: false
       - name: Checkout the BlueMap fork
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ github.repository_owner }}/bluemap
           ref: bta
           path: bluemap
           submodules: recursive
+          persist-credentials: false
           fetch-depth: 0 # the fork's version comes from its git history
       - name: Checkout the BlueNBT fork
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ github.repository_owner }}/bluenbt
           ref: bta
           path: bluenbt
+          persist-credentials: false
           fetch-depth: 0
+      - name: Log the fork commits
+        run: |
+          git -C bluemap rev-parse HEAD | sed 's/^/BlueMap fork: /'
+          git -C bluemap/api rev-parse HEAD | sed 's/^/BlueMap API: /'
+          git -C bluenbt rev-parse HEAD | sed 's/^/BlueNBT fork: /'
+      - name: Validate the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
       - name: Set up Java
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           # 17 for the build (toolchain), 21 to run Gradle (listed last: it becomes JAVA_HOME)
@@ -55,7 +71,7 @@ jobs:
         working-directory: bluemap-bta
         run: ./gradlew build --stacktrace -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64
       - name: Upload jars
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: jars
           path: bluemap-bta/build/libs/*.jar
@@ -66,14 +82,27 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - name: Download jars
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: jars
           path: jars
+      - name: Check the tag against the mod version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # the jar names carry mod_version from gradle.properties: <name>-<mod_version>+<bta version>.jar
+          version="${TAG#v}"
+          for jar in jars/*.jar; do
+            case "$(basename "$jar")" in
+              *"-$version+"*.jar) ;;
+              *) echo "::error::Tag $TAG does not match the version in the jar name: $jar"; exit 1 ;;
+            esac
+          done
       - name: Create draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
