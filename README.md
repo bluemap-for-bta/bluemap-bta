@@ -6,6 +6,8 @@ A live 3D web map for [Better than Adventure!](https://www.betterthanadventure.n
 [BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) 5.31. The server renders its worlds and serves the map in a
 browser; players join with their normal client, no mod needed.
 
+![The web map: a freshly generated BTA world, with a player's marker on the beach](docs/screenshot-map.png)
+
 Unofficial: not affiliated with or endorsed by the BlueMap or Better than Adventure projects. Please don't report
 issues with this mod to them; use this repository's [issues](https://github.com/bluemap-for-bta/bluemap-bta/issues).
 
@@ -81,6 +83,8 @@ Put `bluemap-bta-exporter-<version>.jar` and Halplibe into the client's `mods/` 
 mod already brought it). Start the client and **wait on the title screen**. A status line in the top-right corner
 shows `BlueMap: preparing map resources... 42%`. It takes about a minute, a few minutes with large content mods. You
 can keep playing meanwhile, but it's faster on the title screen.
+
+![The title screen with the status line in the top-right corner](docs/screenshot-title-exporting.png)
 
 **You'll see:** `BlueMap: map resources ready` when it's done. The pack is saved in the client's game folder (the
 one that contains its `mods/` folder) as `bluemap-bta/bluemap-bta-resources-<hash>.zip`. In MultiMC or Prism
@@ -173,6 +177,12 @@ your port), that you use the right port
 (`config/bluemap-bta/webserver.conf`), and that the port is open: on a rented server, see
 [Hosted servers](#hosted-servers); on your own machine, allow it in the firewall and forward it in your router for
 players outside your network.
+
+**Changes take a while to show on the map.** The map sees a change once the server saves it. BTA saves at most
+`maxChunksSavedPerAutosave` chunks per autosave (in `server.properties`); changes near players go first, but on a busy
+server the rest can wait. Raising it gets changes onto the map sooner, at the cost of more disk writes per autosave.
+To see where the time goes, set `live-update-stats: true` in `config/bluemap-bta/core.conf`: the log then gets a
+summary every 10 minutes in which something changed.
 
 **Something else.**
 Open an [issue](https://github.com/bluemap-for-bta/bluemap-bta/issues) with the server's log
