@@ -110,11 +110,11 @@ public final class TileEntityRecorder {
 	static List<Quad> record(Runnable draw) {
 		Minecraft mc = Minecraft.getMinecraft();
 		WorldClient world = mc.currentWorld;
-		mc.currentWorld = WorldEmpty.INSTANCE;
 		int frames = GlStateGuard.frameDepth();
 		double[] offset = GlStateGuard.tessellatorOffset();
-		GLRenderer.pushFrame();
 		try {
+			mc.currentWorld = WorldEmpty.INSTANCE;
+			GLRenderer.pushFrame();
 			beginRecording();
 			GLRenderer.modelM4f().identity();
 			GLRenderer.setColor4f(1, 1, 1, 1);
