@@ -3,14 +3,12 @@ package bluemapbta.exporter.export;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.nbt.tags.CompoundTag;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.TileEntityRenderDispatcher;
 import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.client.render.renderer.State;
 import net.minecraft.client.render.texture.stitcher.AtlasStitcher;
 import net.minecraft.client.render.texture.stitcher.IconCoordinate;
 import net.minecraft.client.render.texture.stitcher.TextureRegistry;
-import net.minecraft.client.world.WorldClient;
 import net.minecraft.client.world.WorldEmpty;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.entity.TileEntity;
@@ -22,6 +20,7 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.util.*;
@@ -33,29 +32,33 @@ import java.util.*;
  * tessellator or font, so mod tile entities are covered too. Textures are copied into the pack under
  * {@code bluemap-bta:block/te/...} (BlueMap's block atlas only loads textures from {@code block/}).
  * This class records, copies the textures into the pack and converts the recording to model quads; the saved-field
- * declarations, text, flag pixels and held items built on it are in {@link SavedFields}, {@link TextLooks},
- * {@link FlagLooks} and {@link HeldItemLooks}. Main thread only.
+ * declarations, text, flag pixels and held items built on it are in {@link SavedFieldDefs}, {@link SignText},
+ * {@link FlagPixels} and {@link HeldItems}. Main thread only.
  */
-final class TileEntityLooks {
+final class TileEntityCapture {
 
 	private final Map<String, BufferedImage> images;
 	private final List<String> warnings;
 	/** Pack texture key by recorded texture (name + GL id), null if it couldn't be read. */
 	private final Map<String, String> textureKeys = new HashMap<>();
+	/** Keys of the textures made from others ({@link #multiplied}, {@link #faded}, mask overlays), to make each once. */
+	private final Set<String> derivedTextures = new HashSet<>();
+	/** Keys of textures whose mask overlay turned out to be none. */
+	private final Set<String> withoutOverlay = new HashSet<>();
 
 	/**
 	 * @param images   pack images by zip path; recorded textures are added here
 	 * @param warnings export warnings
 	 */
-	TileEntityLooks(Map<String, BufferedImage> images, List<String> warnings) {
+	TileEntityCapture(Map<String, BufferedImage> images, List<String> warnings) {
 		this.images = images;
 		this.warnings = warnings;
 	}
 
 	/** Records the block with the given field values saved ({@code values}: one per field, null for the default). */
-	JsonArray recordWith(Block<?> block, int meta, List<SavedFields.Value> values) {
+	JsonArray recordWith(Block<?> block, int meta, List<SavedFieldDefs.Value> values) {
 		CompoundTag tag = new CompoundTag();
-		for (SavedFields.Value v : values) if (v != null) v.save().accept(tag);
+		for (SavedFieldDefs.Value v : values) if (v != null) v.save().accept(tag);
 		return toModelQuads(block.namespaceId().toString(), record(block, meta, tag));
 	}
 
@@ -80,26 +83,37 @@ final class TileEntityLooks {
 		if (!te.getClass().getName().startsWith("net.minecraft.")) {
 			try {
 				te.tick();
-			} catch (Throwable ignored) {
+			} catch (Exception | LinkageError | StackOverflowError ignored) {
 				// as far as it got
 			}
 		}
 		return te;
 	}
 
+	/** A tile entity class's Catalyst-style {@code init(Block)} and {@code setInitialized()}, or none. */
+	private record Initializer(Method init, Method setInitialized) {}
+
+	private static final Map<Class<?>, Initializer> INITIALIZERS = new HashMap<>();
+	private static final Initializer NO_INITIALIZER = new Initializer(null, null);
+
 	private static void initialise(TileEntity te, Block<?> block) {
-		java.lang.reflect.Method init;
-		try {
-			init = te.getClass().getMethod("init", Block.class);
-		} catch (NoSuchMethodException e) {
-			return;
-		}
-		try {
+		Initializer initializer = INITIALIZERS.computeIfAbsent(te.getClass(), c -> {
 			try {
-				te.getClass().getMethod("setInitialized").invoke(te);
-			} catch (NoSuchMethodException ignored) {}
-			init.invoke(te, block);
-		} catch (Throwable t) {
+				Method init = c.getMethod("init", Block.class);
+				Method setInitialized = null;
+				try {
+					setInitialized = c.getMethod("setInitialized");
+				} catch (NoSuchMethodException ignored) {}
+				return new Initializer(init, setInitialized);
+			} catch (NoSuchMethodException e) {
+				return NO_INITIALIZER;
+			}
+		});
+		if (initializer.init() == null) return;
+		try {
+			if (initializer.setInitialized() != null) initializer.setInitialized().invoke(te);
+			initializer.init().invoke(te, block);
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError | StackOverflowError t) {
 			// left as it is: recording reports it if the renderer can't cope
 		}
 	}
@@ -116,31 +130,15 @@ final class TileEntityLooks {
 
 	/** Records BTA's renderer drawing the block's tile entity ({@code saved}: its saved data, or null for none). */
 	List<TileEntityRecorder.Quad> record(Block<?> block, int meta, CompoundTag saved) {
-		Minecraft mc = Minecraft.getMinecraft();
 		TileEntity te = newTileEntity(block, meta, new TilePos(0, 0, 0), saved);
-		WorldClient world = mc.currentWorld;
-		mc.currentWorld = WorldEmpty.INSTANCE; // some renderers (flags, statues) read it directly
-		int frames = TileEntityRecorder.frameDepth();
-		double[] offset = TileEntityRecorder.tessellatorOffset();
-		GLRenderer.pushFrame();
-		TileEntityRecorder.start();
 		try {
-			GLRenderer.modelM4f().identity();
-			GLRenderer.setColor4f(1, 1, 1, 1);
-			GLRenderer.enableState(State.CULL_FACE); // as in the world pass
-			GLRenderer.disableState(State.BLEND);
-			// renderers that turn blending on without choosing a mode get plain transparency, not whatever was set last
-			GLRenderer.setBlendFunc(net.minecraft.client.render.renderer.BlendFactor.SRC_ALPHA, net.minecraft.client.render.renderer.BlendFactor.ONE_MINUS_SRC_ALPHA);
-			TileEntityRecorder.setRecorded(te, block, meta);
-			TileEntityRenderDispatcher.instance.renderTileEntity(GLRenderer.getTessellator(), te, 0, 0, 0, 0f);
-			return TileEntityRecorder.stop();
+			return TileEntityRecorder.record(() -> {
+				GLRenderer.enableState(State.CULL_FACE); // as in the world pass
+				TileEntityRecorder.setRecordedBlock(te, block, meta);
+				TileEntityRenderDispatcher.instance.renderTileEntity(GLRenderer.getTessellator(), te, 0, 0, 0, 0f);
+			});
 		} finally {
-			if (TileEntityRecorder.isActive()) TileEntityRecorder.stop();
-			TileEntityRecorder.setRecorded(null, null, 0);
-			GLRenderer.getTessellator().drawing = false;
-			TileEntityRecorder.restoreFrames(frames);
-			TileEntityRecorder.restoreTessellatorOffset(offset);
-			mc.currentWorld = world;
+			TileEntityRecorder.setRecordedBlock(null, null, 0);
 		}
 	}
 
@@ -152,56 +150,57 @@ final class TileEntityLooks {
 	 */
 	JsonArray toModelQuads(String key, List<TileEntityRecorder.Quad> quads) {
 		JsonArray out = new JsonArray();
-		for (TileEntityRecorder.Quad q : quads) {
-			if ("other".equals(q.blend()) || q.source().equals("font")) continue;
-			String texture = textureKey(q);
-			if (texture != null && "multiply".equals(q.blend())) texture = multiplied(texture);
-			// drawn see-through (e.g. Catalyst's preview of a multiblock's missing blocks): the alpha goes into the texture
-			int alpha = q.argb() >>> 24;
-			boolean seeThrough = texture != null && "alpha".equals(q.blend()) && alpha < 255;
-			if (seeThrough) texture = faded(texture, alpha);
-			// a see-through face in another block's space (a preview of a block to place there) is hidden where that
-			// space is taken, as previews are in the game
-			int[] cell = seeThrough ? otherCell(q.xyz()) : null;
-			int first = out.size();
-			if (texture == null) continue;
-			float[] uv = q.uv();
-			if (q.texture().startsWith("atlas:")) {
-				uv = atlasToIcon(q);
-				if (uv == null) continue;
-			}
-			// a colour BTA draws the quad with (redstone dust, grass and leaf items, ...): the quad's own colour on the map.
-			// BTA only tints the pixels its mask layer marks: a partly masked texture is drawn uncoloured with a
-			// coloured overlay of the masked pixels (as for blocks)
-			String color = (q.argb() & 0xFFFFFF) == 0xFFFFFF ? null : String.format("#%06x", q.argb() & 0xFFFFFF);
-			// colour-mapped (grass, leaves, ...): the map colours it in the world's current season; the marker's
-			// brightness is BTA's shading of the face, kept as a grey colour
-			String colorizer = null;
-			int r = q.argb() >> 16 & 0xFF, g = q.argb() >> 8 & 0xFF, b = q.argb() & 0xFF;
-			if (g <= 2 && r >= 64) {
-				int index = (int) Math.round(b * (double) MARKER_RED / r / MARKER_STEP) - 1;
-				if (index >= 0 && index < colorizerMarkers.size()) {
-					colorizer = colorizerMarkers.get(index);
-					int shade = channel(Math.min(1, r / (double) MARKER_RED * 255 / 255.0));
-					color = shade >= 254 ? null : String.format("#%02x%02x%02x", shade, shade, shade);
-				}
-			}
-			String overlay = (color != null || colorizer != null) && q.texture().startsWith("atlas:") ? maskOverlay(q, texture) : null;
-			out.add(quad(q.xyz(), uv, texture, false, overlay != null ? null : color, overlay != null ? null : colorizer));
-			if (!q.cull()) out.add(quad(q.xyz(), uv, texture, true, overlay != null ? null : color, overlay != null ? null : colorizer));
-			if (overlay != null) {
-				out.add(quad(q.xyz(), uv, overlay, false, color, colorizer));
-				if (!q.cull()) out.add(quad(q.xyz(), uv, overlay, true, color, colorizer));
-			}
-			if (cell != null) {
-				for (int i = first; i < out.size(); i++) {
-					JsonArray offset = new JsonArray();
-					for (int c : cell) offset.add(c);
-					out.get(i).getAsJsonObject().add("hide_if_occupied", offset);
-				}
+		for (TileEntityRecorder.Quad q : quads) convertQuad(q, out);
+		return out;
+	}
+
+	/** Adds the quad's model entries to {@code out}: nothing for quads the map can't show. */
+	private void convertQuad(TileEntityRecorder.Quad q, JsonArray out) {
+		if ("other".equals(q.blend()) || q.source().equals("font")) return;
+		String texture = textureKey(q);
+		if (texture != null && "multiply".equals(q.blend())) texture = multiplied(texture);
+		// drawn see-through (e.g. Catalyst's preview of a multiblock's missing blocks): the alpha goes into the texture
+		int alpha = q.argb() >>> 24;
+		boolean seeThrough = texture != null && "alpha".equals(q.blend()) && alpha < 255;
+		if (seeThrough) texture = faded(texture, alpha);
+		// a see-through face in another block's space (a preview of a block to place there) is hidden where that
+		// space is taken, as previews are in the game
+		int[] cell = seeThrough ? otherCell(q.xyz()) : null;
+		int first = out.size();
+		if (texture == null) return;
+		float[] uv = q.uv();
+		boolean atlas = q.texture().startsWith("atlas:");
+		if (atlas) {
+			uv = atlasToIcon(q);
+			if (uv == null) return;
+		}
+		// a colour BTA draws the quad with (redstone dust, grass and leaf items, ...): the quad's own colour on the map.
+		// BTA only tints the pixels its mask layer marks: a partly masked texture is drawn uncoloured with a
+		// coloured overlay of the masked pixels (as for blocks)
+		String color = (q.argb() & 0xFFFFFF) == 0xFFFFFF ? null : ValueFormat.hex(q.argb());
+		// colour-mapped (grass, leaves, ...): the map colours it in the world's current season; the marker's
+		// brightness is BTA's shading of the face, kept as a grey colour
+		String colorizer = null;
+		ColorizerMarkers.Decoded marker = ColorizerMarkers.decode(q.argb());
+		if (marker != null) {
+			colorizer = marker.colorizer();
+			color = marker.shade() >= 254 ? null : ValueFormat.hex(marker.shade() * 0x010101);
+		}
+		String overlay = (color != null || colorizer != null) && atlas ? maskOverlay(q, texture) : null;
+		String baseColor = overlay != null ? null : color, baseColorizer = overlay != null ? null : colorizer;
+		out.add(quad(q.xyz(), uv, texture, false, baseColor, baseColorizer));
+		if (!q.cull()) out.add(quad(q.xyz(), uv, texture, true, baseColor, baseColorizer));
+		if (overlay != null) {
+			out.add(quad(q.xyz(), uv, overlay, false, color, colorizer));
+			if (!q.cull()) out.add(quad(q.xyz(), uv, overlay, true, color, colorizer));
+		}
+		if (cell != null) {
+			for (int i = first; i < out.size(); i++) {
+				JsonArray offset = new JsonArray();
+				for (int c : cell) offset.add(c);
+				out.get(i).getAsJsonObject().add("hide_if_occupied", offset);
 			}
 		}
-		return out;
 	}
 
 	/**
@@ -282,18 +281,14 @@ final class TileEntityLooks {
 		return Float.NaN;
 	}
 
-	private static JsonObject quad(float[] xyz, float[] uv, String texture, boolean reversed, String color) {
-		return quad(xyz, uv, texture, reversed, color, null);
-	}
-
 	private static JsonObject quad(float[] xyz, float[] uv, String texture, boolean reversed, String color, String colorizer) {
 		JsonArray vertices = new JsonArray();
 		for (int i = 0; i < 4; i++) {
 			int c = reversed ? 3 - i : i;
 			JsonArray v = new JsonArray();
-			for (int a = 0; a < 3; a++) v.add(round(xyz[c * 3 + a] * 16));
-			v.add(round(uv[c * 2] * 16));
-			v.add(round(uv[c * 2 + 1] * 16));
+			for (int a = 0; a < 3; a++) v.add(ValueFormat.round4(xyz[c * 3 + a] * 16));
+			v.add(ValueFormat.round4(uv[c * 2] * 16));
+			v.add(ValueFormat.round4(uv[c * 2 + 1] * 16));
 			vertices.add(v);
 		}
 		JsonObject quad = new JsonObject();
@@ -305,30 +300,13 @@ final class TileEntityLooks {
 	}
 
 	/**
-	 * Colour-mapped items (grass, leaves, ...) are recorded with a marker colour per colour map instead of a colour
-	 * (BlockColorCustomMixin): red {@value #MARKER_RED}, no green, blue (index + 1) * {@value #MARKER_STEP} scaled the
-	 * same, so the marker survives BTA darkening a face (its ratio stays).
-	 */
-	private static final int MARKER_RED = 252, MARKER_STEP = 8;
-	private static final List<String> colorizerMarkers = new ArrayList<>();
-
-	static synchronized int marker(net.minecraft.client.render.colorizer.Colorizer colorizer) {
-		int index = colorizerMarkers.indexOf(colorizer.name);
-		if (index < 0) {
-			index = colorizerMarkers.size();
-			colorizerMarkers.add(colorizer.name);
-		}
-		return 0xFF000000 | MARKER_RED << 16 | Math.min(255, (index + 1) * MARKER_STEP);
-	}
-
-	/**
 	 * BTA multiplies some overlays onto what's behind (dst * src). BlueMap only blends by alpha
 	 * (a * k + (1 - a) * dst); with a = 1 - grey(src) and k = 0 that is exact for grey pixels. Coloured pixels get
 	 * k = 0.6 * (src - (1 - a)) / a, exact over a mid-bright (0.6) background, close over others.
 	 */
 	private String multiplied(String texture) {
 		String key = texture + "_multiply";
-		if (textureKeys.containsValue(key)) return key;
+		if (derivedTextures.contains(key)) return key;
 		String path = "assets/" + PackExporter.NAMESPACE + "/textures/" + texture.substring(PackExporter.NAMESPACE.length() + 1) + ".png";
 		BufferedImage source = images.get(path);
 		if (source == null) return texture;
@@ -349,14 +327,14 @@ final class TileEntityLooks {
 			}
 		}
 		images.put(path.substring(0, path.length() - 4) + "_multiply.png", out);
-		textureKeys.put(key, key);
+		derivedTextures.add(key);
 		return key;
 	}
 
 	/** A copy of the texture with its alpha scaled by {@code alpha} (0-255): BlueMap has no per-face opacity. */
 	private String faded(String texture, int alpha) {
 		String key = texture + "_a" + alpha;
-		if (textureKeys.containsValue(key)) return key;
+		if (derivedTextures.contains(key)) return key;
 		String path = "assets/" + PackExporter.NAMESPACE + "/textures/" + texture.substring(PackExporter.NAMESPACE.length() + 1) + ".png";
 		BufferedImage source = images.get(path);
 		if (source == null) return texture;
@@ -369,7 +347,7 @@ final class TileEntityLooks {
 			}
 		}
 		images.put(path.substring(0, path.length() - 4) + "_a" + alpha + ".png", out);
-		textureKeys.put(key, key);
+		derivedTextures.add(key);
 		return key;
 	}
 
@@ -425,7 +403,8 @@ final class TileEntityLooks {
 			} else {
 				path = "generated/" + hash(image); // a texture made by the game (e.g. a flag pattern)
 			}
-			path = path.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_./-]", "_");
+			// no ".." segments: the path becomes a zip entry name
+				path = path.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_./-]", "_").replace("..", "_");
 			key = PackExporter.NAMESPACE + ":block/te/" + path;
 			images.put("assets/" + PackExporter.NAMESPACE + "/textures/block/te/" + path + ".png", image);
 		}
@@ -439,14 +418,14 @@ final class TileEntityLooks {
 	 */
 	private String maskOverlay(TileEntityRecorder.Quad q, String texture) {
 		String key = texture + "_overlay";
-		if (textureKeys.containsValue(key)) return key;
-		if (textureKeys.containsKey("none:" + key)) return null;
+		if (derivedTextures.contains(key)) return key;
+		if (withoutOverlay.contains(key)) return null;
 		IconCoordinate icon = atlasIcon(q);
 		AtlasStitcher atlas = TextureRegistry.stitcherMap.get(q.texture().substring(6));
 		BufferedImage color = atlas == null ? null : atlas.layerImageMap.get("color");
 		BufferedImage mask = atlas == null ? null : atlas.layerImageMap.get("maskColor");
 		if (icon == null || color == null || mask == null) {
-			textureKeys.put("none:" + key, null);
+			withoutOverlay.add(key);
 			return null;
 		}
 		BufferedImage out = new BufferedImage(icon.width, icon.height, BufferedImage.TYPE_INT_ARGB);
@@ -459,12 +438,12 @@ final class TileEntityLooks {
 			}
 		}
 		if (masked == 0 || masked == icon.width * icon.height) {
-			textureKeys.put("none:" + key, null);
+			withoutOverlay.add(key);
 			return null;
 		}
 		String path = "assets/" + PackExporter.NAMESPACE + "/textures/" + key.substring(PackExporter.NAMESPACE.length() + 1) + ".png";
 		images.put(path, out);
-		textureKeys.put(key, key);
+		derivedTextures.add(key);
 		return key;
 	}
 
@@ -525,10 +504,6 @@ final class TileEntityLooks {
 
 	private void warn(String warning) {
 		if (!warnings.contains(warning)) warnings.add(warning);
-	}
-
-	static double round(double d) {
-		return Math.round(d * 10000) / 10000.0;
 	}
 
 }

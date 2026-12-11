@@ -19,19 +19,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class WorldMixin {
 
 	@Inject(method = "getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;", at = @At("HEAD"), cancellable = true)
-	private void bluemapbta$recordedBlock(TilePosc pos, CallbackInfoReturnable<Block<?>> cir) {
+	private void bluemapbta$overrideRecordedBlockType(TilePosc pos, CallbackInfoReturnable<Block<?>> cir) {
 		Block<?> block = TileEntityRecorder.recordedBlockAt(this, pos);
 		if (block != null) cir.setReturnValue(block);
 	}
 
 	@Inject(method = "getBlockData(Lnet/minecraft/core/world/pos/TilePosc;)I", at = @At("HEAD"), cancellable = true)
-	private void bluemapbta$recordedMeta(TilePosc pos, CallbackInfoReturnable<Integer> cir) {
-		if (TileEntityRecorder.recordedBlockAt(this, pos) != null) cir.setReturnValue(TileEntityRecorder.recordedMeta());
+	private void bluemapbta$overrideRecordedBlockData(TilePosc pos, CallbackInfoReturnable<Integer> cir) {
+		if (TileEntityRecorder.recordedBlockAt(this, pos) != null) cir.setReturnValue(TileEntityRecorder.recordedBlockMeta());
 	}
 
 	@Inject(method = "getTileEntity(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/entity/TileEntity;", at = @At("HEAD"), cancellable = true)
-	private void bluemapbta$recordedTileEntity(TilePosc pos, CallbackInfoReturnable<TileEntity> cir) {
-		if (TileEntityRecorder.recordedBlockAt(this, pos) != null) cir.setReturnValue(TileEntityRecorder.recordedTileEntity());
+	private void bluemapbta$overrideRecordedTileEntity(TilePosc pos, CallbackInfoReturnable<TileEntity> cir) {
+		if (TileEntityRecorder.recordedBlockAt(this, pos) != null) cir.setReturnValue(TileEntityRecorder.recordedTile());
 	}
 
 }

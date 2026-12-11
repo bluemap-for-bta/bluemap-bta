@@ -15,15 +15,16 @@ import java.nio.ByteBuffer;
 public abstract class TessellatorShaderMixin {
 
 	@Inject(method = "draw", at = @At("HEAD"), cancellable = true)
-	private void bluemapbta$record(CallbackInfo ci) {
+	private void bluemapbta$recordDraw(CallbackInfo ci) {
 		if (!TileEntityRecorder.isActive()) return;
 		ci.cancel();
 		TessellatorShader t = (TessellatorShader) (Object) this;
+		// startDrawing() resets the vertex count and the buffer (checked in BTA 8.0.1), so skipping draw() leaves nothing stale
 		t.drawing = false;
 		int count = t.vertexCount;
 		if (count == 0) return;
 		if (t.drawMode != DrawMode.TRIANGLES) {
-			TileEntityRecorder.note("tessellator: draw mode " + t.drawMode + " not recorded");
+			TileEntityRecorder.addNote("tessellator: draw mode " + t.drawMode + " not recorded");
 			return;
 		}
 		boolean color = (t.config & 1) != 0, texture = (t.config & 2) != 0, light = (t.config & 4) != 0, normal = (t.config & 8) != 0;
@@ -50,7 +51,7 @@ public abstract class TessellatorShaderMixin {
 				uv[i * 2 + 1] = data.getFloat(at + 4);
 			}
 		}
-		if (!texture) TileEntityRecorder.note("tessellator: untextured draw");
+		if (!texture) TileEntityRecorder.addNote("tessellator: untextured draw");
 		TileEntityRecorder.addTriangles(xyz, uv, colors, count, "tessellator");
 	}
 

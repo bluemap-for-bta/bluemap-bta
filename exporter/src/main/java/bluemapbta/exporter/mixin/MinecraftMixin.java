@@ -1,6 +1,6 @@
 package bluemapbta.exporter.mixin;
 
-import bluemapbta.exporter.BlueMapClient;
+import bluemapbta.exporter.ExporterMod;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -15,8 +15,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class MinecraftMixin {
 
 	@Inject(method = "run", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;screenshotListener()V"))
-	private void bluemapbta$endOfFrame(CallbackInfo ci) {
-		BlueMapClient.onFrame((Minecraft) (Object) this);
+	private void bluemapbta$runExportSlice(CallbackInfo ci) {
+		ExporterMod.onFrame((Minecraft) (Object) this);
 	}
 
 }

@@ -1,13 +1,16 @@
 package bluemapbta.exporter.export;
 
 import com.google.gson.JsonArray;
-import net.minecraft.client.Minecraft;
+import net.minecraft.client.render.block.model.BlockModelStandard;
+import net.minecraft.client.render.block.model.RenderBlocks;
+import net.minecraft.client.render.item.model.ItemModelDispatcher;
 import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.client.render.renderer.State;
-import net.minecraft.client.world.WorldClient;
-import net.minecraft.client.world.WorldEmpty;
 import net.minecraft.core.block.Block;
+import net.minecraft.core.block.Blocks;
 import net.minecraft.core.block.entity.TileEntity;
+import net.minecraft.core.block.entity.TileEntityStatue;
+import net.minecraft.core.item.ItemStack;
 
 import java.util.*;
 
@@ -15,11 +18,11 @@ import java.util.*;
  * Models attached by saved data at a transform, i.e. the item a statue holds: which saved values select the model,
  * recording an item's look in the hand's frame, and solving the transform that places it on the block. Main thread only.
  */
-final class HeldItemLooks {
+final class HeldItems {
 
-	private final TileEntityLooks looks;
+	private final TileEntityCapture looks;
 
-	HeldItemLooks(TileEntityLooks looks) {
+	HeldItems(TileEntityCapture looks) {
 		this.looks = looks;
 	}
 
@@ -27,7 +30,7 @@ final class HeldItemLooks {
 	 * Records an item as a statue holds it, in the hand's own frame (the statue applies the hand's transform before
 	 * this call: {@code TileEntityRendererStatue.renderHeldItem}).
 	 */
-	List<TileEntityRecorder.Quad> recordItem(net.minecraft.core.item.ItemStack stack) {
+	List<TileEntityRecorder.Quad> recordItem(ItemStack stack) {
 		// BTA colours block items (grass, leaves, ...) only while drawing them as items
 		var renderBlocks = renderBlocks();
 		boolean inventoryTint = renderBlocks != null && renderBlocks.useInventoryTint;
@@ -39,40 +42,22 @@ final class HeldItemLooks {
 		}
 	}
 
-	private static net.minecraft.client.render.block.model.RenderBlocks renderBlocks() {
+	private static RenderBlocks renderBlocks() {
 		try {
-			var field = net.minecraft.client.render.block.model.BlockModelStandard.class.getDeclaredField("renderBlocks");
+			var field = BlockModelStandard.class.getDeclaredField("renderBlocks");
 			field.setAccessible(true);
-			return (net.minecraft.client.render.block.model.RenderBlocks) field.get(null);
+			return (RenderBlocks) field.get(null);
 		} catch (ReflectiveOperationException e) {
 			return null;
 		}
 	}
 
-	private List<TileEntityRecorder.Quad> recordItemInternal(net.minecraft.core.item.ItemStack stack) {
-		Minecraft mc = Minecraft.getMinecraft();
-		WorldClient world = mc.currentWorld;
-		mc.currentWorld = WorldEmpty.INSTANCE;
-		int frames = TileEntityRecorder.frameDepth();
-		double[] offset = TileEntityRecorder.tessellatorOffset();
-		GLRenderer.pushFrame();
-		TileEntityRecorder.start();
-		try {
-			GLRenderer.modelM4f().identity();
-			GLRenderer.setColor4f(1, 1, 1, 1);
+	private List<TileEntityRecorder.Quad> recordItemInternal(ItemStack stack) {
+		return TileEntityRecorder.record(() -> {
 			GLRenderer.disableState(State.CULL_FACE); // as the statue draws it
-			GLRenderer.disableState(State.BLEND);
-			GLRenderer.setBlendFunc(net.minecraft.client.render.renderer.BlendFactor.SRC_ALPHA, net.minecraft.client.render.renderer.BlendFactor.ONE_MINUS_SRC_ALPHA);
-			net.minecraft.client.render.item.model.ItemModelDispatcher.getInstance().getDispatch(stack)
+			ItemModelDispatcher.getInstance().getDispatch(stack)
 					.render(GLRenderer.getTessellator(), null, stack, "thirdperson_righthand", true, 1, (byte) 0xFF, 1.0F, false);
-			return TileEntityRecorder.stop();
-		} finally {
-			if (TileEntityRecorder.isActive()) TileEntityRecorder.stop();
-			GLRenderer.getTessellator().drawing = false;
-			TileEntityRecorder.restoreFrames(frames);
-			TileEntityRecorder.restoreTessellatorOffset(offset);
-			mc.currentWorld = world;
-		}
+		});
 	}
 
 	/**
@@ -81,21 +66,21 @@ final class HeldItemLooks {
 	 * transform recorded for the block's look. {@code probe}: a saved value whose model is recorded to find the
 	 * transform (a stone block: eight corners, so the transform is fully determined).
 	 */
-	record Attachment(String path, String variantPath, SavedFields.Value probe, net.minecraft.core.item.ItemStack probeStack) {}
+	record Attachment(String path, String variantPath, SavedFieldDefs.Value probe, ItemStack probeStack) {}
 
 	static List<Attachment> attachments(Block<?> block) {
 		if (block.entitySupplier == null) return List.of();
 		TileEntity te = block.entitySupplier.get();
-		if (!(te instanceof net.minecraft.core.block.entity.TileEntityStatue)) return List.of();
-		var stack = new net.minecraft.core.item.ItemStack(net.minecraft.core.block.Blocks.STONE);
-		List<SavedFields.Value> probe = new ArrayList<>();
-		SavedFields.addSaved(probe, block, "HeldItem", t -> ((net.minecraft.core.block.entity.TileEntityStatue) t).setHeldItem(stack), true);
+		if (!(te instanceof TileEntityStatue)) return List.of();
+		var stack = new ItemStack(Blocks.STONE);
+		List<SavedFieldDefs.Value> probe = new ArrayList<>();
+		SavedFieldDefs.addSaved(probe, block, "HeldItem", t -> ((TileEntityStatue) t).setHeldItem(stack), true);
 		if (probe.isEmpty()) return List.of();
 		return List.of(new Attachment("HeldItem.id", "HeldItem.Damage", probe.get(0), stack));
 	}
 
 	/** An item's look as a statue holds it, as model quads in the hand's frame. */
-	JsonArray itemQuads(net.minecraft.core.item.ItemStack stack) {
+	JsonArray itemQuads(ItemStack stack) {
 		return looks.toModelQuads(stack.getItem().namespaceID.toString(), recordItem(stack));
 	}
 

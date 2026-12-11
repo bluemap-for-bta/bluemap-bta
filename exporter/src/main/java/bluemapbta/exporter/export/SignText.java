@@ -1,10 +1,13 @@
 package bluemapbta.exporter.export;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.nbt.tags.CompoundTag;
-import net.minecraft.client.render.renderer.GLRenderer;
+import net.minecraft.client.render.font.FontRendererDefault;
+import net.minecraft.client.util.helper.Colors;
 import net.minecraft.core.block.Block;
+import net.minecraft.core.block.entity.TileEntitySign;
 
 import java.awt.image.BufferedImage;
 import java.util.*;
@@ -13,16 +16,16 @@ import java.util.*;
  * Layer 3: text from saved data (sign text). Records BTA's default font (glyphs, font pages, the baked outline
  * texture), chat colours, and the maps from a text line's coordinates onto the block. Main thread only.
  */
-final class TextLooks {
+final class SignText {
 
-	private final TileEntityLooks looks;
+	private final TileEntityCapture looks;
 	private final Map<String, BufferedImage> images;
 
 	/**
 	 * @param looks  the recorder, to record the block with saved text
 	 * @param images pack images by zip path; font pages and the outline texture are added here
 	 */
-	TextLooks(TileEntityLooks looks, Map<String, BufferedImage> images) {
+	SignText(TileEntityCapture looks, Map<String, BufferedImage> images) {
 		this.looks = looks;
 		this.images = images;
 	}
@@ -32,7 +35,7 @@ final class TextLooks {
 
 	static TextDeclaration text(Block<?> block) {
 		if (block.entitySupplier == null) return null;
-		if (!(block.entitySupplier.get() instanceof net.minecraft.core.block.entity.TileEntitySign)) return null;
+		if (!(block.entitySupplier.get() instanceof TileEntitySign)) return null;
 		return new TextDeclaration(new String[] {"Text1", "Text2", "Text3", "Text4"}, "Color", "Glowing");
 	}
 
@@ -43,11 +46,11 @@ final class TextLooks {
 		return glyphs;
 	}
 
-	private net.minecraft.client.render.font.FontRendererDefault fontRenderer;
+	private FontRendererDefault fontRenderer;
 
-	net.minecraft.client.render.font.FontRendererDefault fontRenderer() {
+	FontRendererDefault fontRenderer() {
 		if (fontRenderer == null) {
-			fontRenderer = new net.minecraft.client.render.font.FontRendererDefault();
+			fontRenderer = new FontRendererDefault();
 			fontRenderer.init();
 		}
 		return fontRenderer;
@@ -70,29 +73,20 @@ final class TextLooks {
 		var font = fr.getFont(); // the player's Font setting, as signs use it
 		if (!font.canRenderChar(c)) return null;
 		var tess = fr.getTessellator();
-		int frames = TileEntityRecorder.frameDepth();
-		GLRenderer.pushFrame();
-		TileEntityRecorder.start();
-		double advance;
-		List<TileEntityRecorder.Quad> glyphs;
-		try {
-			GLRenderer.modelM4f().identity();
+		double[] advance = new double[1];
+		List<TileEntityRecorder.Quad> glyphs = TileEntityRecorder.record(() -> {
 			tess.startDrawing();
 			tess.setTexture(font.textureForChar(c));
-			advance = font.renderChar(tess, c, 0, 0, 0);
+			advance[0] = font.renderChar(tess, c, 0, 0, 0);
 			tess.draw();
-			glyphs = TileEntityRecorder.stop();
-		} finally {
-			if (TileEntityRecorder.isActive()) TileEntityRecorder.stop();
-			TileEntityRecorder.restoreFrames(frames);
-		}
+		});
 		JsonArray out = new JsonArray();
-		out.add(TileEntityLooks.round(advance));
+		out.add(ValueFormat.round4(advance[0]));
 		if (glyphs.size() == 1) {
 			TileEntityRecorder.Quad g = glyphs.get(0);
 			// recorded corners: 0 = mesh (0,1), 2 = mesh (1,0); written as x(0) x(1) y(0) y(1) u(0) u(1) v(0) v(1)
 			float[] p = g.xyz(), t = g.uv();
-			for (double v : new double[] {p[0], p[6], p[7], p[1], t[0] * 16, t[4] * 16, t[5] * 16, t[1] * 16}) out.add(TileEntityLooks.round(v));
+			for (double v : new double[] {p[0], p[6], p[7], p[1], t[0] * 16, t[4] * 16, t[5] * 16, t[1] * 16}) out.add(ValueFormat.round4(v));
 			out.add(fontPage(g.glTexture()));
 		}
 		return out;
@@ -101,7 +95,7 @@ final class TextLooks {
 	private int fontPage(int glTexture) {
 		return fontPages.computeIfAbsent(glTexture, id -> {
 			int index = fontPageKeys.size();
-			BufferedImage image = TileEntityLooks.readTexture(id);
+			BufferedImage image = TileEntityCapture.readTexture(id);
 			String path = "font/" + index;
 			fontPageKeys.add(PackExporter.NAMESPACE + ":block/te/" + path);
 			fontPageImages.add(image);
@@ -118,7 +112,7 @@ final class TextLooks {
 	 * each side) to each glyph entry.
 	 */
 	List<Runnable> fontOutlineWork(JsonObject chars) {
-		List<Map.Entry<String, com.google.gson.JsonElement>> glyphs = new ArrayList<>();
+		List<Map.Entry<String, JsonElement>> glyphs = new ArrayList<>();
 		int slotW = 0, slotH = 0;
 		for (var e : chars.entrySet()) {
 			JsonArray g = e.getValue().getAsJsonArray();
@@ -144,7 +138,7 @@ final class TextLooks {
 		return work;
 	}
 
-	private void outlines(List<Map.Entry<String, com.google.gson.JsonElement>> glyphs, int from, int to, BufferedImage atlas,
+	private void outlines(List<Map.Entry<String, JsonElement>> glyphs, int from, int to, BufferedImage atlas,
 						  int slotW, int slotH, int columns) {
 		for (int i = from; i < to; i++) {
 			JsonArray g = glyphs.get(i).getValue().getAsJsonArray();
@@ -170,21 +164,21 @@ final class TextLooks {
 			// mesh corner 0 is the low texel edge unless the glyph's texture coordinates run backwards
 			boolean uBack = tx1 < tx0, vBack = ty1 < ty0;
 			double ou0 = sx / aw * 16, ou1 = (sx + w + 4) / aw * 16, ov0 = sy / ah * 16, ov1 = (sy + h + 4) / ah * 16;
-			g.add(TileEntityLooks.round(g.get(1).getAsDouble() - 1)); g.add(TileEntityLooks.round(g.get(2).getAsDouble() + 1));
-			g.add(TileEntityLooks.round(g.get(3).getAsDouble() - 1)); g.add(TileEntityLooks.round(g.get(4).getAsDouble() + 1));
-			g.add(TileEntityLooks.round(uBack ? ou1 : ou0)); g.add(TileEntityLooks.round(uBack ? ou0 : ou1));
-			g.add(TileEntityLooks.round(vBack ? ov1 : ov0)); g.add(TileEntityLooks.round(vBack ? ov0 : ov1));
+			g.add(ValueFormat.round4(g.get(1).getAsDouble() - 1)); g.add(ValueFormat.round4(g.get(2).getAsDouble() + 1));
+			g.add(ValueFormat.round4(g.get(3).getAsDouble() - 1)); g.add(ValueFormat.round4(g.get(4).getAsDouble() + 1));
+			g.add(ValueFormat.round4(uBack ? ou1 : ou0)); g.add(ValueFormat.round4(uBack ? ou0 : ou1));
+			g.add(ValueFormat.round4(vBack ? ov1 : ov0)); g.add(ValueFormat.round4(vBack ? ov0 : ov1));
 		}
 	}
 
-	private static int texel(com.google.gson.JsonElement uv16, int size) {
+	private static int texel(JsonElement uv16, int size) {
 		return (int) Math.round(uv16.getAsDouble() / 16 * size);
 	}
 
 	/** BTA's chat colours (for colour codes in text), as hex. */
 	static JsonArray chatColors() {
 		JsonArray colors = new JsonArray();
-		for (var color : net.minecraft.client.util.helper.Colors.allChatColors) colors.add(String.format("#%06x", color.value & 0xFFFFFF));
+		for (var color : Colors.allChatColors) colors.add(ValueFormat.hex(color.value));
 		return colors;
 	}
 

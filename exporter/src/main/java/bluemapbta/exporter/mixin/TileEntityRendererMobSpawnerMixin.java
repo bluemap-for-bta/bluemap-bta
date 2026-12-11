@@ -20,7 +20,7 @@ public abstract class TileEntityRendererMobSpawnerMixin {
 
 	@WrapOperation(method = "doRender(Lnet/minecraft/client/render/tessellator/TessellatorGeneral;Lnet/minecraft/core/block/entity/TileEntityMobSpawner;DDDF)V",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/EntityRendererDispatcher;renderEntityWithPosYaw(Lnet/minecraft/client/render/tessellator/TessellatorGeneral;Lnet/minecraft/core/entity/Entity;DDDFF)V"))
-	private void bluemapbta$firstLook(EntityRendererDispatcher dispatcher, TessellatorGeneral tessellator, Entity entity,
+	private void bluemapbta$useSkinVariantZero(EntityRendererDispatcher dispatcher, TessellatorGeneral tessellator, Entity entity,
 									  double x, double y, double z, float yaw, float partialTick, Operation<Void> original) {
 		if (!TileEntityRecorder.isActive() || !(entity instanceof Mob mob)) {
 			original.call(dispatcher, tessellator, entity, x, y, z, yaw, partialTick);

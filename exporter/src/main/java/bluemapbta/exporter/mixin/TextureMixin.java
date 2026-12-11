@@ -12,8 +12,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class TextureMixin {
 
 	@Inject(method = "bind", at = @At("HEAD"))
-	private void bluemapbta$bound(CallbackInfoReturnable<Boolean> cir) {
-		TileEntityRecorder.bound((Texture) (Object) this);
+	private void bluemapbta$trackBoundTexture(CallbackInfoReturnable<Boolean> cir) {
+		TileEntityRecorder.textureBound((Texture) (Object) this);
 	}
 
 }

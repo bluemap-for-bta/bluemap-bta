@@ -1,6 +1,7 @@
 package bluemapbta.exporter.export;
 
 import java.util.*;
+import java.util.function.BiFunction;
 
 /**
  * Compacts a neighbor block's model table: the positions are split into clusters, and each cluster's groups are
@@ -19,18 +20,18 @@ final class NeighborTable {
 	private NeighborTable() {}
 
 	/**
-	 * Clusters (indices into the positions), the class of each of their assignments by rep ({@code classOf[rep][cluster]
+	 * Clusters (indices into the positions), the class of each of their assignments by rep ({@code classByAssignment[rep][cluster]
 	 * [assignment]}: the wire's unpowered look tells powered and unpowered neighbors apart, its powered looks don't),
 	 * the most classes a cluster has in any rep, and the compact table (entries a rep can't reach repeat its first).
 	 */
-	record Factored(int[][] clusters, int[][][] classOf, int[] classCounts, int[] table) {}
+	record FactoredTable(int[][] clusters, int[][][] classByAssignment, int[] classCounts, int[] table) {}
 
 	/**
 	 * Exact factoring of a fully rendered table: starts with one cluster per position and merges clusters while that
 	 * makes the table smaller. The result is checked against every entry of {@code table}; null if nothing is gained
 	 * (or the check fails, which would need a hash collision).
 	 */
-	static Factored factor(int[] table, int reps, int[] groupCounts) {
+	static FactoredTable factor(int[] table, int reps, int[] groupCounts) {
 		int n = groupCounts.length;
 		if (n < 2) return null;
 		int combinations = product(groupCounts, all(n));
@@ -86,7 +87,7 @@ final class NeighborTable {
 		for (int r = 0; r < reps; r++) {
 			for (int i = 0; i < compact; i++) if (out[r * (int) compact + i] == -1) out[r * (int) compact + i] = out[r * (int) compact];
 		}
-		return new Factored(c, k, counts, out);
+		return new FactoredTable(c, k, counts, out);
 	}
 
 	/**
@@ -120,7 +121,7 @@ final class NeighborTable {
 	}
 
 	/** Where a combination's model goes in the compact table. */
-	static int compactIndex(int rep, int combination, int compact, int[] groupCounts, int[][] clusters, int[][] classOf, int[] classCounts) {
+	static int compactIndex(int rep, int combination, int compact, int[] groupCounts, int[][] clusters, int[][] classByAssignment, int[] classCounts) {
 		int[] strides = strides(groupCounts);
 		int index = 0, stride = 1;
 		for (int i = 0; i < clusters.length; i++) {
@@ -129,7 +130,7 @@ final class NeighborTable {
 				a += (combination / strides[p] % groupCounts[p]) * s;
 				s *= groupCounts[p];
 			}
-			index += classOf[i][a] * stride;
+			index += classByAssignment[i][a] * stride;
 			stride *= classCounts[i];
 		}
 		return rep * compact + index;
@@ -166,9 +167,9 @@ final class NeighborTable {
 	}
 
 	/** The most classes in any rep. */
-	private static int count(int[][] classOf) {
+	private static int count(int[][] classByAssignment) {
 		int max = -1;
-		for (int[] rep : classOf) for (int c : rep) max = Math.max(max, c);
+		for (int[] rep : classByAssignment) for (int c : rep) max = Math.max(max, c);
 		return max + 1;
 	}
 
@@ -199,15 +200,15 @@ final class NeighborTable {
 	 * {@code missing} and the result is null: render those and call again). Only valid for blocks known to depend on
 	 * each cluster through its class alone; checked for BTA's wire against its full table.
 	 */
-	static Factored refine(int reps, int[] groupCounts, int[][] clusters, java.util.function.BiFunction<Integer, Integer, Integer> model,
+	static FactoredTable refine(int reps, int[] groupCounts, int[][] clusters, BiFunction<Integer, Integer, Integer> model,
 						   Set<Long> missing) {
 		int k = clusters.length;
 		List<int[][]> perRep = new ArrayList<>();
 		for (int rep = 0; rep < reps; rep++) {
-			int[][] classOf = new int[k][];
+			int[][] classByAssignment = new int[k][];
 			List<List<Integer>> representatives = new ArrayList<>();
 			for (int i = 0; i < k; i++) {
-				classOf[i] = new int[product(groupCounts, clusters[i])];
+				classByAssignment[i] = new int[product(groupCounts, clusters[i])];
 				representatives.add(new ArrayList<>(List.of(0)));
 			}
 			boolean changed = true;
@@ -217,7 +218,7 @@ final class NeighborTable {
 					List<int[]> contexts = contexts(representatives, i);
 					Map<List<Integer>, Integer> number = new HashMap<>();
 					List<Integer> reps2 = new ArrayList<>();
-					for (int a = 0; a < classOf[i].length; a++) {
+					for (int a = 0; a < classByAssignment[i].length; a++) {
 						List<Integer> signature = new ArrayList<>(contexts.size());
 						for (int[] context : contexts) {
 							context[i] = a;
@@ -232,18 +233,18 @@ final class NeighborTable {
 							number.put(signature, c);
 							reps2.add(a);
 						}
-						classOf[i][a] = c;
+						classByAssignment[i][a] = c;
 					}
 					if (!missing.isEmpty()) return null;
 					if (reps2.size() != representatives.get(i).size()) changed = true;
 					representatives.set(i, reps2);
 				}
 			}
-			perRep.add(classOf);
+			perRep.add(classByAssignment);
 		}
 		int[] counts = new int[k];
-		for (int[][] classOf : perRep) {
-			for (int i = 0; i < k; i++) for (int c : classOf[i]) counts[i] = Math.max(counts[i], c + 1);
+		for (int[][] classByAssignment : perRep) {
+			for (int i = 0; i < k; i++) for (int c : classByAssignment[i]) counts[i] = Math.max(counts[i], c + 1);
 		}
 		int compact = 1;
 		for (int c : counts) compact *= c;
@@ -255,8 +256,8 @@ final class NeighborTable {
 			for (int i = 0; i < k; i++) {
 				first[i] = new int[counts[i]];
 				Arrays.fill(first[i], -1);
-				int[] classOf = perRep.get(rep)[i];
-				for (int a = classOf.length - 1; a >= 0; a--) first[i][classOf[a]] = a;
+				int[] classByAssignment = perRep.get(rep)[i];
+				for (int a = classByAssignment.length - 1; a >= 0; a--) first[i][classByAssignment[a]] = a;
 			}
 			for (int index = 0; index < compact; index++) {
 				int rest = index;
@@ -281,7 +282,7 @@ final class NeighborTable {
 			}
 		}
 		if (!missing.isEmpty()) return null;
-		return new Factored(clusters, perRep.toArray(int[][][]::new), counts, table);
+		return new FactoredTable(clusters, perRep.toArray(int[][][]::new), counts, table);
 	}
 
 	/** Every combination of the other clusters' representatives (cluster {@code skip}'s entry is set by the caller). */

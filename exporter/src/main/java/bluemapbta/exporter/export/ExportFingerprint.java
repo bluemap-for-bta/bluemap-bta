@@ -32,7 +32,7 @@ final class ExportFingerprint {
 	static String compute() {
 		try {
 			MessageDigest digest = MessageDigest.getInstance("SHA-256");
-			digest.update(("format " + PackExporter.FORMAT + "\n").getBytes(StandardCharsets.UTF_8));
+			digest.update(("format " + PackExporter.PACK_FORMAT_VERSION + "\n").getBytes(StandardCharsets.UTF_8));
 			// BTA's connected glass textures are a video setting; the export follows the player's choice
 			digest.update(("connected glass " + GameSettings.CONNECTED_GLASS.value + "\n").getBytes(StandardCharsets.UTF_8));
 			digest.update(("biome water " + GameSettings.BIOME_WATER.value + "\n").getBytes(StandardCharsets.UTF_8));

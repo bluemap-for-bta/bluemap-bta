@@ -1,33 +1,26 @@
 package bluemapbta.exporter.export;
 
-import bluemapbta.exporter.export.PackExporter.BlockExport;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.block.color.BlockColor;
 import net.minecraft.client.render.block.color.BlockColorCustom;
 import net.minecraft.client.render.block.color.BlockColorDispatcher;
-import net.minecraft.client.render.block.color.BlockColorLeavesOak;
-import net.minecraft.client.render.block.color.BlockColorTallGrass;
 import net.minecraft.client.render.block.color.BlockColorWater;
 import net.minecraft.client.render.block.model.BlockModel;
-import net.minecraft.client.render.colorizer.ColorMap;
 import net.minecraft.client.render.colorizer.Colorizer;
-import net.minecraft.client.render.colorizer.Colorizers;
-import net.minecraft.client.render.texturepack.TexturePack;
 import net.minecraft.client.render.texture.stitcher.AtlasStitcher;
 import net.minecraft.client.render.texture.stitcher.IconCoordinate;
 import net.minecraft.client.render.texture.stitcher.TextureRegistry;
+import net.minecraft.client.render.tessellator.TessellatorGeneral;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.Blocks;
+import net.minecraft.core.block.entity.TileEntity;
 import net.minecraft.core.util.collection.NamespaceID;
 import net.minecraft.core.util.helper.Side;
-import net.minecraft.core.world.Dimension;
 import net.minecraft.core.world.WorldSource;
 import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.pos.TilePosc;
-import net.minecraft.core.world.season.Season;
-import net.minecraft.core.world.season.Seasons;
 
 import java.awt.image.BufferedImage;
 import java.util.*;
@@ -37,7 +30,7 @@ import java.util.*;
  * faces BTA tints and with what, whether the block shades its neighbors and is shaded by them, and builds the model
  * JSON (quads) for them. Also copies the used textures and colour maps out of the game. Main thread only.
  */
-final class BlockModels {
+final class BlockFaceExporter {
 
 	private static final int WHITE = 0xFFFFFF;
 	private static final double EPSILON = 1e-4;
@@ -47,6 +40,8 @@ final class BlockModels {
 	final FakeWorld world = new FakeWorld();
 	private final BlockColorDispatcher colors = BlockColorDispatcher.getInstance();
 	private final IconIndex icons;
+	final BlockColorizers colorizers;
+	private final AmbientOcclusionProbe ambientOcclusion = new AmbientOcclusionProbe(tess);
 	private final Set<IconCoordinate> atlasIcons = new HashSet<>(atlas.iconMap.values());
 
 	/** Atlas icons whose colour layer is written as a texture. */
@@ -66,25 +61,23 @@ final class BlockModels {
 	 * @param warnings export warnings
 	 * @param images   pack images by zip path; the used textures and colour maps are added here
 	 */
-	BlockModels(List<String> warnings, Map<String, BufferedImage> images) {
+	BlockFaceExporter(List<String> warnings, Map<String, BufferedImage> images) {
 		this.warnings = warnings;
 		this.images = images;
 		this.icons = new IconIndex(atlas);
+		this.colorizers = new BlockColorizers(warnings, images);
 	}
-
-	// ---------------------------------------------------------------------------------------------------------------
-	// Blocks
 
 	/**
 	 * A face as BlueMap will render it: corners in model units (0-16), texture UVs in texture units (0-16).
-	 * {@code tinted}: BTA colours this face with the block's colour (see {@link #renderPrepared}).
+	 * {@code tinted}: BTA colours this face with the block's colour (see {@link #renderFacesInPreparedWorld}).
 	 */
 	record Face(double[][] corners, IconCoordinate icon, double[][] uvs, int vertexColor, Side side, boolean tinted) {}
 
 	/** Identifies a render exactly: corners, UVs, texture, vertex colour of each face, and the other model inputs. */
-	static String renderKey(List<Face> faces, int[] tints, IconCoordinate particle, boolean ao) {
+	static String renderKey(List<Face> faces, int[] tints, IconCoordinate particle) {
 		StringBuilder key = new StringBuilder(faces.size() * 64);
-		key.append(ao).append('|').append(particle == null ? "-" : particle.namespaceId).append('|');
+		key.append(particle == null ? "-" : particle.namespaceId).append('|');
 		for (int i = 0; i < faces.size(); i++) {
 			Face f = faces.get(i);
 			key.append(f.icon().namespaceId).append(tints[i] >= 0 ? '+' : '-').append(f.vertexColor()).append(':');
@@ -102,136 +95,65 @@ final class BlockModels {
 		for (int faceTint : tints) {
 			if (faceTint < 0) continue;
 			if (tint >= 0 && tint != faceTint) {
-				warnings.add(block.namespaceId() + " meta " + meta + ": several tint colours, using " + hex(tint));
+				warnings.add(block.namespaceId() + " meta " + meta + ": several tint colours, using " + ValueFormat.hex(tint));
 			}
 			if (tint < 0) tint = faceTint;
 		}
 		return tint;
 	}
 
-	/**
-	 * Converts rendered faces to a model and returns its index in the block's model list (identical models are
-	 * shared). With {@code recordTint}, the tint is stored as the meta value's tint.
-	 */
-	int modelIndex(BlockExport export, Block<?> block, BlockModel<?> model, int meta, List<Face> faces, boolean recordTint) {
-		return modelIndex(export, block, model, meta, faces, recordTint, null);
+	/** The tints of the faces ({@link #faceTint}), in the same order. */
+	int[] faceTints(BlockExport export, BlockModel<?> model, int meta, List<Face> faces) {
+		int[] tints = new int[faces.size()];
+		for (int i = 0; i < tints.length; i++) tints[i] = faceTint(faces.get(i), export.blockColor, model, meta);
+		return tints;
 	}
 
-	/** As above; {@code knownTints}: the faces' tints if already known (same order as {@code faces}). */
-	int modelIndex(BlockExport export, Block<?> block, BlockModel<?> model, int meta, List<Face> faces, boolean recordTint,
-				   int[] knownTints) {
-		return modelIndex(export, block, model, meta, faces, recordTint, knownTints, null);
+	/** Converts rendered faces to a model and returns its index in the block's model list (identical models are shared). */
+	int modelIndex(BlockExport export, Block<?> block, BlockModel<?> model, int meta, List<Face> faces) {
+		return modelIndex(export, block, model, meta, faces, faceTints(export, model, meta, faces), null);
 	}
 
-	/** As above; {@code extraQuads}: model quads to add (a tile entity's recorded look), or null. */
-	int modelIndex(BlockExport export, Block<?> block, BlockModel<?> model, int meta, List<Face> faces, boolean recordTint,
-				   int[] knownTints, JsonArray extraQuads) {
+	/** As above; {@code tints}: the faces' tints, {@code extraQuads}: model quads to add (a tile entity's look), or null. */
+	int modelIndex(BlockExport export, Block<?> block, BlockModel<?> model, int meta, List<Face> faces, int[] tints,
+				   JsonArray extraQuads) {
 		BlockColor blockColor = export.blockColor;
-		Map<String, Integer> modelIndex = export.modelIndex;
 		int light = Blocks.lightEmission[block.id()];
-		{
-			int[] tints = knownTints;
-			if (tints == null) {
-				tints = new int[faces.size()];
-				for (int i = 0; i < tints.length; i++) tints[i] = faceTint(faces.get(i), blockColor, model, meta);
-			}
-			JsonArray quads = new JsonArray();
-			boolean opaquePass = model.renderLayer() == 0;
-			int[] blockTints = blockTints(faces, tints, blockColor);
-			for (int i = 0; i < faces.size(); i++) {
-				// a colour the model gives this face itself (vertex colour: redstone power, a mod's hand-made shading)
-				// is the face's own; the block's tint is for colours that come from the block colour (painted, biome)
-				int own = ownColor(faces.get(i), tints[i], blockColor);
-				addQuads(quads, faces.get(i), own < 0 && tints[i] >= 0, light, opaquePass, own);
-			}
-			if (extraQuads != null) quads.addAll(extraQuads);
-			if (recordTint) export.tintByMeta[meta] = recordedTint(block, meta, blockTints);
-
-			JsonObject modelJson = new JsonObject();
-			JsonObject textures = new JsonObject();
-			IconCoordinate particle = particleTexture(model, meta, faces);
-			if (particle != null) textures.addProperty("particle", texturePath(particle));
-			modelJson.add("textures", textures);
-			if (!receivesAmbientOcclusion(block, model, meta)) modelJson.addProperty("ambientocclusion", false);
-			modelJson.add("quads", quads);
-			String text = PackExporter.GSON.toJson(modelJson);
-			Integer index = modelIndex.get(text);
-			if (index == null) {
-				index = export.models.size();
-				export.models.add(text);
-				modelIndex.put(text, index);
-			}
-			return index;
+		JsonArray quads = new JsonArray();
+		boolean opaquePass = model.renderLayer() == 0;
+		for (int i = 0; i < faces.size(); i++) {
+			// a colour the model gives this face itself (vertex colour: redstone power, a mod's hand-made shading)
+			// is the face's own; the block's tint is for colours that come from the block colour (painted, biome)
+			int own = ownColor(faces.get(i), tints[i], blockColor);
+			addQuads(quads, faces.get(i), own < 0 && tints[i] >= 0, light, opaquePass, own);
 		}
-	}
+		if (extraQuads != null) quads.addAll(extraQuads);
 
-	/**
-	 * Tints of colorizer-based blocks (grass, leaves, water, ...): BTA loads its colormaps per dimension and season
-	 * when a world loads, and the export may run at the title screen or in any world and season. So the summer
-	 * overworld colormap is loaded here (the same file {@code Colorizer.setup} would pick) and sampled at the fake
-	 * world's temperature and humidity; the game's own colorizers are never changed. It only decides which faces
-	 * are tinted: the map colours these blocks with {@code @bta:} colours (climate and season).
-	 */
-	private final Map<Colorizer, Integer> summerColors = new HashMap<>();
-	private int summerColor(Colorizer colorizer) {
-		return summerColors.computeIfAbsent(colorizer, c -> {
-			for (String file : List.of("overworld_summer", "default")) {
-				String path = "/assets/minecraft/textures/colormap/" + c.name + "/" + file + ".png";
-				TexturePack pack = Colorizers.findTexturePackWithFile(Colorizers.mc, path);
-				if (pack == null) continue;
-				ColorMap map = Colorizers.loadColorData(pack, path);
-				if (map == null) continue;
-				return map.getColor(FakeWorld.TEMPERATURE, FakeWorld.HUMIDITY) & WHITE;
-			}
-			warnings.add("no colormap for " + c.name);
-			return -1;
+		JsonObject modelJson = new JsonObject();
+		JsonObject textures = new JsonObject();
+		IconCoordinate particle = particleTexture(model, meta, faces);
+		if (particle != null) textures.addProperty("particle", texturePath(particle));
+		modelJson.add("textures", textures);
+		if (!receivesAmbientOcclusion(export, block, model, meta)) modelJson.addProperty("ambientocclusion", false);
+		modelJson.add("quads", quads);
+		String text = PackExporter.GSON.toJson(modelJson);
+		return export.modelIndex.computeIfAbsent(text, t -> {
+			export.models.add(t);
+			return export.models.size() - 1;
 		});
 	}
 
-	/** Colorizers some block is coloured with: their colour maps go into the pack. */
-	private final Set<Colorizer> usedColorizers = new LinkedHashSet<>();
-
 	/**
-	 * The map's colour function for colorizer blocks ({@code @bta:<colorizer>[/<noise>]}): BlueMap colours them from
-	 * the block's climate and the world's current season, like BTA. Null for other blocks (fixed colours).
+	 * Whether BTA shades the corners of this block's faces next to opaque blocks (see {@link AmbientOcclusionProbe});
+	 * probed once per meta value of an export, as it takes two more renders.
 	 */
-	String colorFunction(BlockColor blockColor) {
-		if (!(blockColor instanceof BlockColorCustom custom)) return null;
-		if (blockColor instanceof BlockColorTallGrass) { // always the grass colour map, plus BTA's per-block noise
-			usedColorizers.add(Colorizers.grass);
-			return "@bta:" + Colorizers.grass.name + "/tallgrass";
+	boolean receivesAmbientOcclusion(BlockExport export, Block<?> block, BlockModel<?> model, int meta) {
+		Boolean known = export.ambientOcclusionByMeta[meta];
+		if (known == null) {
+			known = ambientOcclusion.receivesAmbientOcclusion(block, model, meta);
+			export.ambientOcclusionByMeta[meta] = known;
 		}
-		usedColorizers.add(custom.colorizer);
-		if (blockColor instanceof BlockColorLeavesOak) return "@bta:" + custom.colorizer.name + "/fall_leaves";
-		return "@bta:" + custom.colorizer.name;
-	}
-
-	/**
-	 * The colour maps of the used colorizers, as BTA finds them (the first texture pack that has the file): one per
-	 * season, dimension and special world type, and the default. BlueMap picks one by the world it renders.
-	 */
-	void addColormapWork(Deque<Runnable> work) {
-		Set<String> files = new LinkedHashSet<>(List.of("default", "hell", "winter"));
-		for (Dimension dimension : Dimension.getDimensionList().values()) {
-			files.add(dimension.languageKey.replace('.', '_').toLowerCase(Locale.ROOT));
-		}
-		for (Season season : Seasons.getAllSeasons()) {
-			if (season != Seasons.NULL) files.add(season.getId().replace('.', '_').toLowerCase(Locale.ROOT));
-		}
-		for (Colorizer colorizer : usedColorizers) {
-			for (String file : files) {
-				work.add(() -> {
-					String path = "/assets/minecraft/textures/colormap/" + colorizer.name + "/" + file + ".png";
-					TexturePack pack = Colorizers.findTexturePackWithFile(Colorizers.mc, path);
-					if (pack == null) return;
-					ColorMap map = Colorizers.loadColorData(pack, path);
-					if (map == null) return;
-					BufferedImage image = new BufferedImage(256, 256, BufferedImage.TYPE_INT_ARGB);
-					image.setRGB(0, 0, 256, 256, map.buffer, 0, 256);
-					images.put("assets/minecraft/textures/colormap/" + colorizer.name + "/" + file + ".png", image);
-				});
-			}
-		}
+		return known;
 	}
 
 	/**
@@ -244,63 +166,6 @@ final class BlockModels {
 		float strength = block.getAmbientOcclusionStrength(world, new TilePos(PackExporter.POSITIONS[0][0], PackExporter.POSITIONS[0][1], PackExporter.POSITIONS[0][2]));
 		props.addProperty("occluding", strength > 0);
 		if (strength > 0 && strength < 1) props.addProperty("occlusionStrength", strength);
-	}
-
-	/** The edge neighbors of a block: shading corners without covering (and hiding) any face. */
-	private static final int[][] EDGE_NEIGHBORS = {
-			{1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0}, {1, 0, 1}, {-1, 0, 1},
-			{1, 0, -1}, {-1, 0, -1}, {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}};
-	private final FakeWorld aoAlone = new FakeWorld(), aoShaded = new FakeWorld();
-
-	/**
-	 * Whether BTA shades the corners of this block's faces next to opaque blocks: drawn alone and with stone at its
-	 * edges, with BTA's ambient occlusion on; shaded if any corner gets darker. (Most blocks are; light sources and
-	 * some models aren't.) Two separate worlds, because BTA's lighting cache only resets when the world changes.
-	 */
-	boolean receivesAmbientOcclusion(Block<?> block, BlockModel<?> model, int meta) {
-		int[] at = PackExporter.POSITIONS[0];
-		aoAlone.clear();
-		aoAlone.set(at[0], at[1], at[2], block, meta);
-		aoShaded.clear();
-		aoShaded.set(at[0], at[1], at[2], block, meta);
-		for (int[] d : EDGE_NEIGHBORS) aoShaded.set(at[0] + d[0], at[1] + d[1], at[2] + d[2], Blocks.STONE, 0);
-		Boolean setting = GameSettings.AMBIENT_OCCLUSION.value;
-		GameSettings.AMBIENT_OCCLUSION.value = true;
-		try {
-			List<RecordingTessellator.Vertex> alone = renderVertices(model, aoAlone, at);
-			List<RecordingTessellator.Vertex> shaded = renderVertices(model, aoShaded, at);
-			if (alone.size() == shaded.size()) {
-				for (int i = 0; i < alone.size(); i++) {
-					if (brightness(shaded.get(i)) < brightness(alone.get(i)) - 0.01) return true;
-				}
-				return false;
-			}
-			return darkest(shaded) < darkest(alone) - 0.01;
-		} catch (RuntimeException e) {
-			return true;
-		} finally {
-			GameSettings.AMBIENT_OCCLUSION.value = setting;
-		}
-	}
-
-	private List<RecordingTessellator.Vertex> renderVertices(BlockModel<?> model, FakeWorld in, int[] at) {
-		tess.reset();
-		BlockModels.render(model, tess, in, new TilePos(at[0], at[1], at[2]));
-		return new ArrayList<>(tess.vertices());
-	}
-
-	/** A vertex's brightness (0-1): its shade times its colour's brightest channel. */
-	private static double brightness(RecordingTessellator.Vertex v) {
-		double shade = v.shade() < 0 ? 1 : (v.shade() & 0xFF) / 255.0;
-		int c = v.color();
-		int max = Math.max((c >> 16) & 0xFF, Math.max((c >> 8) & 0xFF, c & 0xFF));
-		return shade * max / 255.0;
-	}
-
-	private static double darkest(List<RecordingTessellator.Vertex> vertices) {
-		double min = 1;
-		for (RecordingTessellator.Vertex v : vertices) min = Math.min(min, brightness(v));
-		return min;
 	}
 
 	/** BTA's own particle texture for the block (deterministic, unlike the order BTA draws faces in). */
@@ -332,37 +197,43 @@ final class BlockModels {
 	}
 
 	/** Renders one block alone (surrounded by air) and returns its faces, relative to the block. */
-	List<Face> render(Block<?> block, BlockModel<?> model, int meta, int[] at, boolean sameBlockEast) {
+	List<Face> renderFaces(Block<?> block, BlockModel<?> model, int meta, int[] at) {
 		world.clear();
 		world.set(at[0], at[1], at[2], block, meta);
-		if (sameBlockEast) world.set(at[0] + 1, at[1], at[2], block, meta);
-		return renderPrepared(model, at);
+		return renderFacesInPreparedWorld(model, at);
 	}
 
-	/** As {@link #render}, with this tile entity (e.g. holding saved data) at the block's position. */
-	List<Face> renderWith(Block<?> block, BlockModel<?> model, int meta, int[] at, net.minecraft.core.block.entity.TileEntity tileEntity) {
+	/** As {@link #renderFaces}, with another of the same block (same meta) to its east. */
+	List<Face> renderFacesBesideSameBlock(Block<?> block, BlockModel<?> model, int meta, int[] at) {
+		world.clear();
+		world.set(at[0], at[1], at[2], block, meta);
+		world.set(at[0] + 1, at[1], at[2], block, meta);
+		return renderFacesInPreparedWorld(model, at);
+	}
+
+	/** As {@link #renderFaces}, with this tile entity (e.g. holding saved data) at the block's position. */
+	List<Face> renderFacesWithTileEntity(Block<?> block, BlockModel<?> model, int meta, int[] at, TileEntity tileEntity) {
 		world.clear();
 		world.set(at[0], at[1], at[2], block, meta);
 		world.setTileEntity(at[0], at[1], at[2], tileEntity);
-		return renderPrepared(model, at);
+		return renderFacesInPreparedWorld(model, at);
 	}
 
 	/** Draws a block model; a model that leaves GLRenderer frames pushed (e.g. throwing halfway) has them popped. */
-	static void render(BlockModel<?> model, net.minecraft.client.render.tessellator.TessellatorGeneral tess,
-					   net.minecraft.core.world.WorldSource world, TilePos pos) {
-		int frames = TileEntityRecorder.frameDepth();
+	static void drawModel(BlockModel<?> model, TessellatorGeneral tess, WorldSource world, TilePos pos) {
+		int frames = GlStateGuard.frameDepth();
 		try {
 			model.render(tess, world, pos);
 		} finally {
-			if (frames >= 0 && TileEntityRecorder.frameDepth() != frames) TileEntityRecorder.restoreFrames(frames);
+			if (frames >= 0 && GlStateGuard.frameDepth() != frames) GlStateGuard.restoreFrames(frames);
 		}
 	}
 
 	/** Renders the block at {@code at} in the world as it is set up (the block and any neighbors). */
-	List<Face> renderPrepared(BlockModel<?> model, int[] at) {
+	List<Face> renderFacesInPreparedWorld(BlockModel<?> model, int[] at) {
 		TilePos pos = new TilePos(at[0], at[1], at[2]);
 		tess.reset();
-		BlockModels.render(model, tess, world, pos);
+		BlockFaceExporter.drawModel(model, tess, world, pos);
 		List<RecordingTessellator.Vertex> vertices = new ArrayList<>(tess.vertices());
 
 		// Which faces BTA colours: draw again with a marker colour as the block's colour. (Asking the model is
@@ -375,7 +246,7 @@ final class BlockModels {
 			colors.addDispatch(block, MARKER_COLOR);
 			try {
 				tess.reset();
-				BlockModels.render(model, tess, world, pos);
+				BlockFaceExporter.drawModel(model, tess, world, pos);
 				if (tess.vertices().size() == vertices.size()) marked = new ArrayList<>(tess.vertices());
 			} finally {
 				colors.addDispatch(block, original);
@@ -424,8 +295,10 @@ final class BlockModels {
 	double[] positionOffset(Block<?> block, BlockModel<?> model, int meta, List<Face> atFirst) {
 		if (atFirst.isEmpty()) return null;
 		double[] expected0 = btaOffset(PackExporter.POSITIONS[0]);
+		List<Face> second = null;
 		for (int p = 1; p < PackExporter.POSITIONS.length; p++) {
-			List<Face> other = render(block, model, meta, PackExporter.POSITIONS[p], false);
+			List<Face> other = renderFaces(block, model, meta, PackExporter.POSITIONS[p]);
+			if (p == 1) second = other; // BTA's vertical offset is measured on this one below
 			double[] delta = translation(atFirst, other);
 			if (delta == null) return null; // not a pure translation: leave as rendered
 			if (Math.abs(delta[0]) < EPSILON && Math.abs(delta[1]) < EPSILON && Math.abs(delta[2]) < EPSILON) return null;
@@ -438,7 +311,6 @@ final class BlockModels {
 			}
 		}
 		// BTA's vertical offset only ever moves plants down (y factor unknown, measured): use the first pair
-		List<Face> second = render(block, model, meta, PackExporter.POSITIONS[1], false);
 		double[] delta = translation(atFirst, second);
 		double[] expected1 = btaOffset(PackExporter.POSITIONS[1]);
 		double dyUnit = expected1[1] - expected0[1];
@@ -494,8 +366,8 @@ final class BlockModels {
 	/** True if the block hides its east face against the same block, without being a full opaque cube. */
 	boolean cullsIdentical(Block<?> block, BlockModel<?> model) {
 		if (block.isSolidRender()) return false; // culls everything anyway (decided from the model)
-		long alone = render(block, model, 0, PackExporter.POSITIONS[0], false).stream().filter(f -> f.side == Side.EAST).count();
-		long paired = render(block, model, 0, PackExporter.POSITIONS[0], true).stream().filter(f -> f.side == Side.EAST).count();
+		long alone = renderFaces(block, model, 0, PackExporter.POSITIONS[0]).stream().filter(f -> f.side == Side.EAST).count();
+		long paired = renderFacesBesideSameBlock(block, model, 0, PackExporter.POSITIONS[0]).stream().filter(f -> f.side == Side.EAST).count();
 		return paired < alone;
 	}
 
@@ -515,7 +387,7 @@ final class BlockModels {
 		// BTA only colours water by climate with the Biome Water video setting on; the export follows the player's
 		if (blockColor instanceof BlockColorWater && !GameSettings.BIOME_WATER.value) return -1;
 		if (!face.tinted) return -1;
-		if (blockColor instanceof BlockColorCustom custom) return summerColor(custom.colorizer);
+		if (blockColor instanceof BlockColorCustom custom) return colorizers.summerColor(custom.colorizer);
 
 		if (vertex != WHITE) return vertex;
 		if (blockColor == null) return -1;
@@ -539,11 +411,6 @@ final class BlockModels {
 		return r > 32 && g <= 4 && Math.abs(r - b) <= 4;
 	}
 
-	/**
-	 * The face's own colour (RGB), or -1: a tint that is the face's vertex colour, not the block colour's. Models give
-	 * faces a colour themselves (redstone dust's power, a mod's shading drawn as colour, e.g. Quite Better's pedestal
-	 * with two greys); per face, any number of them work.
-	 */
 	/** The faces' tints without their own colours (see {@link #ownColor}): what the block's tint is made from. */
 	int[] blockTints(List<Face> faces, int[] tints, BlockColor blockColor) {
 		int[] out = tints.clone();
@@ -551,6 +418,11 @@ final class BlockModels {
 		return out;
 	}
 
+	/**
+	 * The face's own colour (RGB), or -1: a tint that is the face's vertex colour, not the block colour's. Models give
+	 * faces a colour themselves (redstone dust's power, a mod's shading drawn as colour, e.g. Quite Better's pedestal
+	 * with two greys); per face, any number of them work.
+	 */
 	private int ownColor(Face face, int tint, BlockColor blockColor) {
 		if (tint < 0 || blockColor instanceof BlockColorCustom) return -1;
 		int vertex = face.vertexColor & WHITE;
@@ -604,11 +476,11 @@ final class BlockModels {
 		JsonArray vertices = new JsonArray();
 		for (int j = 0; j < 4; j++) {
 			JsonArray v = new JsonArray();
-			v.add(round(face.corners[j][0]));
-			v.add(round(face.corners[j][1]));
-			v.add(round(face.corners[j][2]));
-			v.add(round(face.uvs[j][0]));
-			v.add(round(face.uvs[j][1]));
+			v.add(ValueFormat.round3(face.corners[j][0]));
+			v.add(ValueFormat.round3(face.corners[j][1]));
+			v.add(ValueFormat.round3(face.corners[j][2]));
+			v.add(ValueFormat.round3(face.uvs[j][0]));
+			v.add(ValueFormat.round3(face.uvs[j][1]));
 			vertices.add(v);
 		}
 		quad.add("vertices", vertices);
@@ -616,7 +488,7 @@ final class BlockModels {
 		String cullface = cullface(face);
 		if (cullface != null) quad.addProperty("cullface", cullface);
 		if (tinted) quad.addProperty("tintindex", 0);
-		if (own >= 0) quad.addProperty("color", hex(own));
+		if (own >= 0) quad.addProperty("color", ValueFormat.hex(own));
 		if (light > 0) quad.addProperty("light", light);
 		return quad;
 	}
@@ -660,9 +532,6 @@ final class BlockModels {
 		}
 		return (r / 4) << 16 | (g / 4) << 8 | (b / 4);
 	}
-
-	// ---------------------------------------------------------------------------------------------------------------
-	// Textures
 
 	private enum MaskCoverage { NONE, PARTIAL, FULL }
 
@@ -758,14 +627,6 @@ final class BlockModels {
 			}
 			return null;
 		}
-	}
-
-	static double round(double d) {
-		return Math.round(d * 1000) / 1000.0;
-	}
-
-	static String hex(int rgb) {
-		return String.format("#%06x", rgb & WHITE);
 	}
 
 }

@@ -6,6 +6,7 @@ import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -29,10 +30,10 @@ public abstract class StaticEntityModelMojangMixin {
 	@Shadow protected abstract boolean boneTransform(Bone bone, Matrix4f dest);
 
 	/** Bytes per vertex in {@code TessellatorEntity}: position 3f, uv 2f, normal 3b, bone index 1f. */
-	private static final int STRIDE = 27;
+	@Unique private static final int bluemapbta$STRIDE = 27;
 
 	@Inject(method = "render", at = @At("HEAD"), cancellable = true)
-	private void bluemapbta$record(CallbackInfo ci) {
+	private void bluemapbta$recordModelGeometry(CallbackInfo ci) {
 		if (!TileEntityRecorder.isActive()) return;
 		ci.cancel();
 		Matrix4f[] boneMatrices = new Matrix4f[bones.length];
@@ -55,11 +56,11 @@ public abstract class StaticEntityModelMojangMixin {
 		int kept = 0;
 		Vector3f p = new Vector3f();
 		for (int quad = 0; quad + 5 < count; quad += 6) {
-			int bone = (int) data.getFloat(quad * STRIDE + 23);
+			int bone = (int) data.getFloat(quad * bluemapbta$STRIDE + 23);
 			Matrix4f m = bone >= 0 && bone < boneMatrices.length ? boneMatrices[bone] : null;
 			if (m == null) continue;
 			for (int i = quad; i < quad + 6; i++) {
-				int at = i * STRIDE;
+				int at = i * bluemapbta$STRIDE;
 				m.transformPosition(data.getFloat(at), data.getFloat(at + 4), data.getFloat(at + 8), p);
 				xyz[kept * 3] = p.x;
 				xyz[kept * 3 + 1] = p.y;

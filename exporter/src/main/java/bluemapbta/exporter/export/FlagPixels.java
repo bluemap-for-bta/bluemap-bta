@@ -3,17 +3,20 @@ package bluemapbta.exporter.export;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.nbt.tags.CompoundTag;
+import net.minecraft.client.util.helper.Colors;
 import net.minecraft.core.block.Block;
+import net.minecraft.core.block.entity.TileEntityFlag;
+import net.minecraft.core.net.command.TextFormatting;
 
 /**
  * Layer 3: pixel images from saved data (flag patterns): the surfaces the image is drawn on, and the colour of each
  * dye as it looks on the cloth. Main thread only.
  */
-final class FlagLooks {
+final class FlagPixels {
 
-	private final TileEntityLooks looks;
+	private final TileEntityCapture looks;
 
-	FlagLooks(TileEntityLooks looks) {
+	FlagPixels(TileEntityCapture looks) {
 		this.looks = looks;
 	}
 
@@ -26,9 +29,9 @@ final class FlagLooks {
 
 	static PixelsDeclaration pixels(Block<?> block) {
 		if (block.entitySupplier == null) return null;
-		if (!(block.entitySupplier.get() instanceof net.minecraft.core.block.entity.TileEntityFlag)) return null;
-		return new PixelsDeclaration("Colors", net.minecraft.core.block.entity.TileEntityFlag.CANVAS_WIDTH,
-				net.minecraft.core.block.entity.TileEntityFlag.CANVAS_HEIGHT, "Flip");
+		if (!(block.entitySupplier.get() instanceof TileEntityFlag)) return null;
+		return new PixelsDeclaration("Colors", TileEntityFlag.CANVAS_WIDTH,
+				TileEntityFlag.CANVAS_HEIGHT, "Flip");
 	}
 
 	/**
@@ -42,9 +45,9 @@ final class FlagLooks {
 			JsonArray corners = new JsonArray();
 			for (int c = 0; c < 4; c++) {
 				JsonArray v = new JsonArray();
-				for (int k = 0; k < 3; k++) v.add(TileEntityLooks.round(q.xyz()[c * 3 + k]));
-				v.add(TileEntityLooks.round(q.uv()[c * 2]));
-				v.add(TileEntityLooks.round(q.uv()[c * 2 + 1]));
+				for (int k = 0; k < 3; k++) v.add(ValueFormat.round4(q.xyz()[c * 3 + k]));
+				v.add(ValueFormat.round4(q.uv()[c * 2]));
+				v.add(ValueFormat.round4(q.uv()[c * 2 + 1]));
 				corners.add(v);
 			}
 			JsonObject surface = new JsonObject();
@@ -61,13 +64,13 @@ final class FlagLooks {
 	static JsonArray flagColors() {
 		JsonArray out = new JsonArray();
 		for (int d = 0; d < 16; d++) {
-			int argb = net.minecraft.client.util.helper.Colors.allFlagColors[net.minecraft.core.net.command.TextFormatting.get(15 - d).id].getARGB();
+			int argb = Colors.allFlagColors[TextFormatting.get(15 - d).id].getARGB();
 			int rgb = 0;
 			for (int shift = 16; shift >= 0; shift -= 8) {
 				double c = (argb >> shift & 0xFF) / 255.0;
-				rgb |= TileEntityLooks.channel(c * (2 - c)) << shift;
+				rgb |= TileEntityCapture.channel(c * (2 - c)) << shift;
 			}
-			out.add(String.format("#%06x", rgb));
+			out.add(ValueFormat.hex(rgb));
 		}
 		return out;
 	}

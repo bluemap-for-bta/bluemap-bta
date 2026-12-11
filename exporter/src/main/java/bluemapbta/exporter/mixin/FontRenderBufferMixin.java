@@ -1,5 +1,6 @@
 package bluemapbta.exporter.mixin;
 
+import bluemapbta.exporter.export.FontBufferCache;
 import bluemapbta.exporter.export.TileEntityRecorder;
 import net.minecraft.client.render.tessellator.TessellatorFont;
 import org.spongepowered.asm.mixin.Final;
@@ -16,10 +17,10 @@ public abstract class FontRenderBufferMixin {
 	@Shadow @Final private int[] metadata;
 
 	@Inject(method = "render", at = @At("HEAD"), cancellable = true)
-	private void bluemapbta$record(CallbackInfo ci) {
+	private void bluemapbta$recordBufferGlyphs(CallbackInfo ci) {
 		if (!TileEntityRecorder.isActive()) return;
 		ci.cancel();
-		TileEntityRecorder.fontBufferRendered(this, metadata);
+		FontBufferCache.bufferRendered(this, metadata);
 	}
 
 }

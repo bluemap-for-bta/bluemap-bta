@@ -25,7 +25,7 @@ public abstract class EntityMixin {
 	protected Random random;
 
 	@Inject(method = "<init>(Lnet/minecraft/core/world/World;)V", at = @At("RETURN"))
-	private void bluemapbta$fixedSeed(World world, CallbackInfo ci) {
+	private void bluemapbta$seedRandomDuringExport(World world, CallbackInfo ci) {
 		if (world == WorldEmpty.INSTANCE && PackExporter.isRunning() && random != null) random.setSeed(0x5EED);
 	}
 

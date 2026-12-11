@@ -14,13 +14,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class TextureManagerMixin {
 
 	@Inject(method = "loadTexture", at = @At("RETURN"))
-	private void bluemapbta$loaded(String path, CallbackInfoReturnable<Texture> cir) {
-		if (TileEntityRecorder.isActive()) TileEntityRecorder.named(path, cir.getReturnValue());
+	private void bluemapbta$rememberTexturePath(String path, CallbackInfoReturnable<Texture> cir) {
+		if (TileEntityRecorder.isActive()) TileEntityRecorder.rememberTextureName(path, cir.getReturnValue());
 	}
 
 	@Inject(method = "bindTexture(I)V", at = @At("HEAD"))
-	private void bluemapbta$boundRaw(int glTexture, CallbackInfo ci) {
-		TileEntityRecorder.bound(glTexture);
+	private void bluemapbta$trackRawGlBind(int glTexture, CallbackInfo ci) {
+		TileEntityRecorder.glTextureBound(glTexture);
 	}
 
 }

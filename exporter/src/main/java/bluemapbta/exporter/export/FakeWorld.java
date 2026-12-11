@@ -48,6 +48,12 @@ public final class FakeWorld implements WorldSource {
 		@Override public int getDayInSeason() { return 0; }
 	};
 
+	/** How often a tile entity was asked for (to find block models that read their tile entity). */
+	public int tileEntityReads;
+
+	/** Called with every position whose block is read (null: no listener). */
+	public Consumer<TilePosc> readListener;
+
 	private static long key(int x, int y, int z) {
 		return ((long) x & 0x3FFFFFF) << 38 | ((long) z & 0x3FFFFFF) << 12 | ((long) y & 0xFFF);
 	}
@@ -67,12 +73,6 @@ public final class FakeWorld implements WorldSource {
 	public void setTileEntity(int x, int y, int z, TileEntity tileEntity) {
 		tileEntities.put(key(x, y, z), tileEntity);
 	}
-
-	/** How often a tile entity was asked for (to find block models that read their tile entity). */
-	public int tileEntityReads;
-
-	/** Called with every position whose block is read (null: no listener). */
-	public Consumer<TilePosc> readListener;
 
 	private Entry get(TilePosc pos) {
 		if (readListener != null) readListener.accept(pos);
@@ -98,7 +98,7 @@ public final class FakeWorld implements WorldSource {
 		if (e == null || e.block.entitySupplier == null) return null;
 		return tileEntities.computeIfAbsent(key(pos.x(), pos.y(), pos.z()), k -> {
 			try {
-				return TileEntityLooks.newTileEntity(e.block, e.meta, new TilePos(pos.x(), pos.y(), pos.z()), null);
+				return TileEntityCapture.newTileEntity(e.block, e.meta, new TilePos(pos.x(), pos.y(), pos.z()), null);
 			} catch (Throwable t) {
 				return null;
 			}

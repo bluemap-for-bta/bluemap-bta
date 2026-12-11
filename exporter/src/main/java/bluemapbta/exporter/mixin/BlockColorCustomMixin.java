@@ -20,8 +20,8 @@ public abstract class BlockColorCustomMixin {
 	@Shadow @Final public Colorizer colorizer;
 
 	@Inject(method = "getFallbackColor", at = @At("HEAD"), cancellable = true)
-	private void bluemapbta$exportColor(int meta, int tintIndex, CallbackInfoReturnable<Integer> cir) {
-		Integer color = TileEntityRecorder.fallbackColor(colorizer);
+	private void bluemapbta$useColorizerMarker(int meta, int tintIndex, CallbackInfoReturnable<Integer> cir) {
+		Integer color = TileEntityRecorder.markerColorFor(colorizer);
 		if (color != null) cir.setReturnValue(color);
 	}
 

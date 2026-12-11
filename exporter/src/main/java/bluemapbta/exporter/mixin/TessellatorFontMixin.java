@@ -1,5 +1,6 @@
 package bluemapbta.exporter.mixin;
 
+import bluemapbta.exporter.export.FontBufferCache;
 import bluemapbta.exporter.export.TileEntityRecorder;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.client.render.tessellator.TessellatorFont;
@@ -28,7 +29,7 @@ public abstract class TessellatorFontMixin {
 	@Shadow private boolean drawing;
 
 	@Inject(method = "draw", at = @At("HEAD"), cancellable = true)
-	private void bluemapbta$record(CallbackInfo ci) {
+	private void bluemapbta$recordImmediateGlyphs(CallbackInfo ci) {
 		if (!TileEntityRecorder.isActive() || !drawing) return;
 		ci.cancel();
 		drawing = false;
@@ -43,8 +44,8 @@ public abstract class TessellatorFontMixin {
 	}
 
 	@Inject(method = "record", at = @At("RETURN"))
-	private void bluemapbta$keep(int vao, int vbo, CallbackInfoReturnable<TessellatorFont.FontRenderBuffer> cir) {
-		TileEntityRecorder.fontBufferCreated(cir.getReturnValue(), data);
+	private void bluemapbta$keepCompiledGlyphs(int vao, int vbo, CallbackInfoReturnable<TessellatorFont.FontRenderBuffer> cir) {
+		FontBufferCache.bufferCreated(cir.getReturnValue(), data);
 	}
 
 }
