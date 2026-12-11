@@ -150,6 +150,13 @@ public class BlueMapServer implements DedicatedServerModInitializer, Server {
 		}
 	}
 
+	/** Whether BTA's autosave writes players' changes first ({@code save-player-changes-first}); off while BlueMap isn't loaded. */
+	public static boolean isSavePlayerChangesFirst() {
+		BlueMapServer host = instance;
+		BlueMapService blueMap = host != null && host.plugin.isLoaded() ? host.plugin.getBlueMap() : null;
+		return blueMap != null && blueMap.getConfig().getPluginConfig().isSavePlayerChangesFirst();
+	}
+
 	private int playerUpdateInterval() {
 		BlueMapService blueMap = plugin.isLoaded() ? plugin.getBlueMap() : null;
 		return blueMap != null ? blueMap.getConfig().getPluginConfig().getPlayerUpdateInterval() : 1000;

@@ -39,16 +39,16 @@ final class PackWriter {
 	record Written(Path zip, boolean sameAsExisting) {}
 
 	/**
-	 * Writes the pack into {@code dataFolder}. An identical pack is replaced too: its info file then names this
+	 * Writes the pack into {@code packFolder}. An identical pack is replaced too: its info file then names this
 	 * client's fingerprint, so the next start finds it up to date.
 	 *
 	 * @param texts  JSON files by zip path; the first is the info file, which the content hash leaves out
 	 * @param images PNG files by zip path
 	 */
-	static Written write(Path dataFolder, String infoFile, Map<String, String> texts, Map<String, BufferedImage> images) throws IOException {
-		Files.createDirectories(dataFolder);
+	static Written write(Path packFolder, String infoFile, Map<String, String> texts, Map<String, BufferedImage> images) throws IOException {
+		Files.createDirectories(packFolder);
 		// a name of its own: a second writer (should one ever overlap) can't corrupt this one's file
-		Path tmp = Files.createTempFile(dataFolder, PACK_PREFIX + "writing-", ".tmp");
+		Path tmp = Files.createTempFile(packFolder, PACK_PREFIX + "writing-", ".tmp");
 		try {
 			Map<String, byte[]> digests = new TreeMap<>(); // entry name -> SHA-256 of its bytes (not the info file)
 			try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(tmp))) {
@@ -63,7 +63,7 @@ final class PackWriter {
 					digests.put(image.getKey(), sha256(bytes));
 				}
 			}
-			Path zip = dataFolder.resolve(PACK_PREFIX + contentHash(digests).substring(0, HASH_LENGTH) + PACK_SUFFIX);
+			Path zip = packFolder.resolve(PACK_PREFIX + contentHash(digests).substring(0, HASH_LENGTH) + PACK_SUFFIX);
 			boolean same = Files.exists(zip);
 			Files.move(tmp, zip, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 			return new Written(zip, same);

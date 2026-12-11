@@ -71,8 +71,8 @@ Texture packs and a few video settings in the client change how blocks look on t
 The client comes first: it makes the pack, then the server gets the pack and the mod together.
 
 **Quick version:** exporter jar + Halplibe into the client, start it, wait on the title screen until
-`BlueMap: map resources ready` → copy `bluemap-bta/bluemap-bta-resources-<hash>.zip` from the client's game folder
-into a `bluemap-bta/` folder in the server's main folder → server jar + Halplibe into the server's `mods/`, start it
+`BlueMap: map resources ready` → copy `bluemap-bta/packs/bluemap-bta-resources-<hash>.zip` from the client's game
+folder into a `bluemap-bta/packs/` folder in the server's main folder → server jar + Halplibe into the server's `mods/`, start it
 → map at port 8100. Coming from BlueMap on other platforms? See
 [what's different](docs/differences-from-bluemap.md) (settings, removed features such as SQL storage and addons).
 The steps in detail:
@@ -87,13 +87,13 @@ can keep playing meanwhile, but it's faster on the title screen.
 ![The title screen with the status line in the top-right corner](docs/screenshot-title-exporting.png)
 
 **You'll see:** `BlueMap: map resources ready` when it's done. The pack is saved in the client's game folder (the
-one that contains its `mods/` folder) as `bluemap-bta/bluemap-bta-resources-<hash>.zip`. In MultiMC or Prism
+one that contains its `mods/` folder) as `bluemap-bta/packs/bluemap-bta-resources-<hash>.zip`. In MultiMC or Prism
 Launcher, right-click the instance and choose **Folder** to find it.
 
 ### 2. Copy the pack to the server
 
-In the server's main folder (your ".minecraft" folder, the one with `mods/`), make a folder `bluemap-bta/` and copy
-`bluemap-bta-resources-<hash>.zip` into it. Copy the zip as it is; don't unpack it. On a rented server, use the host's
+In the server's main folder (your ".minecraft" folder, the one with `mods/`), make a folder `bluemap-bta/` with a
+folder `packs/` in it, and copy `bluemap-bta-resources-<hash>.zip` into `bluemap-bta/packs/`. Copy the zip as it is; don't unpack it. On a rented server, use the host's
 file manager or SFTP. When you're done, you should see 
 
 ### 3. Install the server mod
@@ -110,7 +110,7 @@ while; players can play meanwhile.
 affects the blocks changed, and exports again only if so.
 
 **Started the server before it had the pack?** That's fine too: the map works, but draws blocks as flat
-placeholder colours, and the map page and the console say what to do. Copy the pack into the server's `bluemap-bta/`
+placeholder colours, and the map page and the console say what to do. Copy the pack into the server's `bluemap-bta/packs/`
 folder (the server has made it by now) and run **`/bluemap reload`** (type it in the server console, or in chat
 as an operator).
 
@@ -157,7 +157,7 @@ anyone who needs one can make it from their own game.
 
 **The map shows placeholder colours.**
 Check the console after starting the server (or after `/bluemap reload`). Without the line `Using the BTA resource pack ...`, the server didn't find the
-zip: it must be in the server's `bluemap-bta/` folder (not in `mods/` or `config/`), still zipped, and its name must
+zip: it must be in the server's `bluemap-bta/packs/` folder (not in `bluemap-bta/` itself, `mods/` or `config/`), still zipped, and its name must
 start with `bluemap-bta-resources-`. With the line, the map is redrawing: areas near players come first, the rest
 follows (watch the progress with `/bluemap`).
 
@@ -198,7 +198,8 @@ Open an [issue](https://github.com/bluemap-for-bta/bluemap-bta/issues) with the 
 | `config/bluemap-bta/webapp.conf` | Web app defaults (view distances, zoom) |
 | `config/bluemap-bta/maps/*.conf` | One file per map: world, dimension, name, colours, cave removal, light |
 | `config/bluemap-bta/bta-registry.json` | Written on every start: BTA's blocks, biomes and dimensions for the renderer |
-| `bluemap-bta/` | Resource packs, rendered tiles, the web app |
+| `bluemap-bta/packs/` | The resource pack(s) exported by the client |
+| `bluemap-bta/` | Rendered tiles, the web app, generated files |
 
 Map files are created for the overworld, the nether and the Drift, and for any dimension added later (e.g. by a
 content mod) when the server next starts. To not get a map for a dimension, delete its file and list the dimension in

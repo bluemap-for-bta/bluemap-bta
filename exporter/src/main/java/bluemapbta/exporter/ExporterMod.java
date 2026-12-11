@@ -27,9 +27,9 @@ public final class ExporterMod implements ClientModInitializer {
 	private static String statusText;
 	private static long statusUntil;
 
-	/** Generated files on the client: {@code <instance>/bluemap-bta/}, the same layout as the server's data folder. */
-	public static Path dataFolder() {
-		return FabricLoader.getInstance().getGameDir().resolve("bluemap-bta");
+	/** Where the packs are written: {@code <instance>/bluemap-bta/packs/}, the same path the server reads them from. */
+	public static Path packFolder() {
+		return FabricLoader.getInstance().getGameDir().resolve("bluemap-bta").resolve("packs");
 	}
 
 	@Override
@@ -42,7 +42,7 @@ public final class ExporterMod implements ClientModInitializer {
 
 	private static void startExport() {
 		try {
-			activeExport = PackExporter.start(dataFolder());
+			activeExport = PackExporter.start(packFolder());
 		} catch (Throwable t) {
 			activeExport = null;
 			LOGGER.error("BlueMap for BTA: exporting the resource pack failed", t);
@@ -68,7 +68,7 @@ public final class ExporterMod implements ClientModInitializer {
 					activeExport = null;
 					if (failed) showStatus(FAILED_MESSAGE, FAILED_MESSAGE_MILLIS);
 					else if (older > 0) showStatus("BlueMap: map resources ready (" + older + " older pack" +
-							(older == 1 ? "" : "s") + " in bluemap-bta/ can be deleted)", OLDER_PACKS_MESSAGE_MILLIS);
+							(older == 1 ? "" : "s") + " in bluemap-bta/packs/ can be deleted)", OLDER_PACKS_MESSAGE_MILLIS);
 					else showStatus("BlueMap: map resources ready", DONE_MESSAGE_MILLIS);
 				}
 			} catch (Throwable t) {

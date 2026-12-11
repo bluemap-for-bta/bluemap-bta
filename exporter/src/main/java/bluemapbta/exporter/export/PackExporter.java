@@ -75,7 +75,7 @@ public final class PackExporter {
 
 	private final BlockModelDispatcher models = BlockModelDispatcher.getInstance();
 	private final BlockColorDispatcher colors = BlockColorDispatcher.getInstance();
-	private final Path dataFolder;
+	private final Path packFolder;
 	private final String fingerprint;
 	private final int generation = TextureRegistry.reloadGeneration;
 	private final long startTime = System.currentTimeMillis();
@@ -126,9 +126,9 @@ public final class PackExporter {
 		return running != null;
 	}
 
-	private PackExporter(Path dataFolder, String fingerprint) {
+	private PackExporter(Path packFolder, String fingerprint) {
 		running = this;
-		this.dataFolder = dataFolder;
+		this.packFolder = packFolder;
 		this.fingerprint = fingerprint;
 		this.blocks = new ArrayList<>(Blocks.blockMap.values());
 		this.blocks.sort(Comparator.comparingInt(Block::id));
@@ -137,9 +137,9 @@ public final class PackExporter {
 	}
 
 	/** Starts an export unless the existing pack is up to date; returns the running export, or null. */
-	public static PackExporter start(Path dataFolder) {
+	public static PackExporter start(Path packFolder) {
 		String fingerprint = ExportFingerprint.compute();
-		Path existing = findUpToDatePack(dataFolder, fingerprint);
+		Path existing = findUpToDatePack(packFolder, fingerprint);
 		if (existing != null) {
 			ExporterMod.LOGGER.info("BlueMap for BTA: {} is up to date", existing);
 			countAndLogOlderPacks(existing);
@@ -149,13 +149,13 @@ public final class PackExporter {
 		// BTA's fire model initialises this on first use, which takes most of a second: do it now, while the game
 		// is still starting, not in the middle of the export
 		Objects.requireNonNull(WorldEmpty.INSTANCE);
-		return new PackExporter(dataFolder, fingerprint);
+		return new PackExporter(packFolder, fingerprint);
 	}
 
 	/** The pack in the folder made for this fingerprint, or null. */
-	private static Path findUpToDatePack(Path dataFolder, String fingerprint) {
-		if (!Files.isDirectory(dataFolder)) return null;
-		try (var files = Files.list(dataFolder)) {
+	private static Path findUpToDatePack(Path packFolder, String fingerprint) {
+		if (!Files.isDirectory(packFolder)) return null;
+		try (var files = Files.list(packFolder)) {
 			return files.filter(f -> isPackName(f.getFileName().toString()))
 					.filter(f -> fingerprint.equals(ExportFingerprint.read(f)))
 					.findFirst().orElse(null);
@@ -551,7 +551,7 @@ public final class PackExporter {
 		// not a daemon thread: the JVM waits for a pack that is being written, so closing the game doesn't leave half of one
 		Thread writer = new Thread(() -> {
 			try {
-				PackWriter.Written written = PackWriter.write(dataFolder, INFO_FILE, texts, images);
+				PackWriter.Written written = PackWriter.write(packFolder, INFO_FILE, texts, images);
 				Path zip = written.zip();
 				if (written.sameAsExisting()) ExporterMod.LOGGER.info("BlueMap for BTA: the export came out the same as {}: the server " +
 						"keeps using it without redrawing", zip.getFileName());

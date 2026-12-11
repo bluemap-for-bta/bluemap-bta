@@ -1,5 +1,6 @@
 package bluemapbta.server.mixin;
 
+import bluemapbta.server.BlueMapServer;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import de.bluecolored.bluemap.common.rendermanager.LiveUpdateStats;
@@ -35,6 +36,9 @@ import java.util.List;
  * {@link LiveUpdateStats}: chunks written, whether the limit was reached, whether players' changes went first, and how
  * many chunks still wait.
  * <p>
+ * The admin can turn the order off ({@code save-player-changes-first} in plugin.conf); it is also off while BlueMap
+ * isn't loaded. The stats then say the order wasn't applied.
+ * <p>
  * All optional ({@code require = 0}): if another mod replaces {@code saveChunks}, BTA's order stays and the server
  * starts as usual (the stats then say so). {@code @WrapOperation} chains with other mods' wrappers.
  */
@@ -62,6 +66,7 @@ public abstract class ChunkProviderServerMixin {
 	@WrapOperation(method = "saveChunks", at = @At(value = "INVOKE", target = "Ljava/util/List;iterator()Ljava/util/Iterator;"),
 			require = 0)
 	private Iterator<Chunk> bluemapbta$orderPlayersFirst(List<Chunk> chunks, Operation<Iterator<Chunk>> original) {
+		if (!BlueMapServer.isSavePlayerChangesFirst()) return original.call(chunks);
 		bluemapbta$orderHookRan = true;
 		List<Player> players = world.players;
 		if (players.isEmpty()) return original.call(chunks);

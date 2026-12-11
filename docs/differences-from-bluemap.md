@@ -31,7 +31,9 @@ The files are the same as on the wiki's [Configs](https://bluemap.bluecolored.de
 | `accept-download` | `core.conf` | Removed (see above). |
 | `pause-checks-while-empty` | `plugin.conf` | New, default on. While nobody is online, the regular full check for changes pauses. Saved changes still show up. |
 | `player-update-interval` | `plugin.conf` | New, default 1000 ms. How often player positions on the map update. |
+| `save-player-changes-first` | `plugin.conf` | New, default on. BTA's autosave writes chunks players changed first (see Rendering). |
 | `ambient-light` | `maps/*.conf` | New maps default to 0.1 (overworld, Drift) and 0.3 (nether). Night and dark places are darker than in BlueMap, following BTA's light curve. |
+| `min-inhabited-time`, `ignore-missing-light-data` | `maps/*.conf` | Not in new map files: BTA doesn't save how long players stayed in a chunk (any `min-inhabited-time` above 0 hides the whole map), and its chunks always count as lit. |
 | Storage | `storages/` | Only file storage. The SQL storages (MySQL, MariaDB, PostgreSQL, SQLite) were removed, so the wiki's SQL pages don't apply. |
 
 **Maps for new dimensions:** BlueMap writes map files only on its first start. Here, every start (and
@@ -48,8 +50,8 @@ To get rid of such a map, delete its file and list the dimension in `skip-new-di
   ahead of a running full render, and with half the `update-cooldown`.
 - BTA's autosave writes chunks players changed first (nearest first), so they reach the map at the next autosave
   instead of waiting behind other chunks. Only the order changes: the same chunks, at most `maxChunksSavedPerAutosave`
-  per autosave, at the same times. If another mod replaces BTA's saving, BTA's order stays (`live-update-stats`
-  reports it).
+  per autosave, at the same times. `save-player-changes-first: false` keeps BTA's order; so does another mod replacing
+  BTA's saving (`live-update-stats` reports it).
 - Corner shading follows BTA (e.g. leaves shade less than stone).
 
 ## Web app
