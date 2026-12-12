@@ -113,7 +113,9 @@ affects the blocks changed, and exports again only if so.
 **Started the server before it had the pack?** That's fine too: the map works, but draws blocks as flat
 placeholder colours, and the map page and the console say what to do. Copy the pack into the server's `bluemap-bta/packs/`
 folder (the server has made it by now) and run **`/bluemap reload`** (type it in the server console, or in chat
-as an operator).
+as an operator). The map is then redrawn with the real blocks: areas near players first, the rest over the next minutes
+to hours depending on the size of the world. Until it's done, the map page shows a notice and `/bluemap` shows the
+progress.
 
 ## Hosted servers
 
@@ -160,7 +162,7 @@ anyone who needs one can make it from their own game.
 Check the console after starting the server (or after `/bluemap reload`). Without the line `Using the BTA resource pack ...`, the server didn't find the
 zip: it must be in the server's `bluemap-bta/packs/` folder (not in `bluemap-bta/` itself, `mods/` or `config/`), still zipped, and its name must
 start with `bluemap-bta-resources-`. With the line, the map is redrawing: areas near players come first, the rest
-follows (watch the progress with `/bluemap`).
+follows (watch the progress with `/bluemap`; the console says when the redraw is finished).
 
 **Some blocks stay placeholders.**
 Those blocks come from a mod the exporting client didn't have, or had in another version. The server's warning after
